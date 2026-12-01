@@ -166,25 +166,6 @@ enum ClipSound {
             return characters[0] == UniChar(UInt8(ascii: "c")) || characters[0] == UniChar(UInt8(ascii: "x"))
         }
     }
-    private static let selectionWritingApps: Set<String> = ["com.tencent.xinWeChat"]
-    private static let copyKeyWindowNs: UInt64 = 1_000_000_000
-    private static let lastCopyKeyNs = OSAllocatedUnfairLock(initialState: UInt64(0))
-
-    private static func shouldPlayCopy() -> Bool {
-        guard let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-              selectionWritingApps.contains(bundleID) else { return true }
-        let now = DispatchTime.now().uptimeNanoseconds
-        let pressedRecently = lastCopyKeyNs.withLock { last -> Bool in
-            let recent = last != 0 && now &- last < copyKeyWindowNs
-            if recent { last = 0 }
-            return recent
-        }
-        if !pressedRecently {
-            debugLog("[sound] skipped copy sound: \(bundleID) wrote the pasteboard without ⌘C/⌘X")
-        }
-        return pressedRecently
-    }
-
     private static let watcherActive = OSAllocatedUnfairLock(initialState: false)
     @MainActor private static var keyMonitor: Any?
 
@@ -267,14 +248,12 @@ enum ClipSound {
         watcherActive.withLock { $0 = true }
         preload()
         keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
-            guard isCopyEnabled, event.modifierFlags.contains(.command) else { return }
+            guard event.modifierFlags.contains(.command) else { return }
             if event.type == .flagsChanged {
-                preload()
+                if isCopyEnabled { preload() }
                 return
             }
             guard MainActor.assumeIsolated({ isCopyShortcut(keyCode: event.keyCode) }) else { return }
-            let now = DispatchTime.now().uptimeNanoseconds
-            lastCopyKeyNs.withLock { $0 = now }
             clipboard_nudge_monitor()
         }
         let thread = Thread {
@@ -284,7 +263,7 @@ enum ClipSound {
                 guard watcherActive.withLock({ $0 }) else { return }
                 if observed > seen {
                     seen = observed
-                    if isCopyEnabled && shouldPlayCopy() {
+                    if isCopyEnabled {
                         playCopy()
                     }
                 }

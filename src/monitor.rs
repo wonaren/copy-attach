@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use arboard::Clipboard;
 
 use crate::backend::{PendingSelfWrite, POLL_INTERVAL_MS};
@@ -32,6 +32,43 @@ struct ImagePhase2Job {
 }
 
 static IMAGE_PHASE2_QUEUE: OnceLock<mpsc::SyncSender<ImagePhase2Job>> = OnceLock::new();
+
+const BURST_QUIET: Duration = Duration::from_millis(300);
+const BURST_REPEAT_WINDOW: Duration = Duration::from_millis(2500);
+const BURST_FAST_POLLS: u64 = 30;
+
+struct CaptureBurst {
+    last_change: Option<Instant>,
+    last_capture: Option<(Instant, u64)>,
+}
+
+static CAPTURE_BURST: Mutex<CaptureBurst> = Mutex::new(CaptureBurst {
+    last_change: None,
+    last_capture: None,
+});
+
+fn burst_lock() -> std::sync::MutexGuard<'static, CaptureBurst> {
+    CAPTURE_BURST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn burst_continues_previous_change(now: Instant) -> bool {
+    let mut burst = burst_lock();
+    let continues = burst
+        .last_change
+        .is_some_and(|previous| now.duration_since(previous) < BURST_QUIET);
+    burst.last_change = Some(now);
+    continues
+}
+
+fn burst_repeats_last_capture(now: Instant, hash: u64) -> bool {
+    burst_lock()
+        .last_capture
+        .is_some_and(|(at, captured)| captured == hash && now.duration_since(at) < BURST_REPEAT_WINDOW)
+}
+
+fn burst_record_capture(now: Instant, hash: u64) {
+    burst_lock().last_capture = Some((now, hash));
+}
 
 fn image_phase2_sender() -> &'static mpsc::SyncSender<ImagePhase2Job> {
     IMAGE_PHASE2_QUEUE.get_or_init(|| {
@@ -197,8 +234,15 @@ fn ingest_streamed_png(
         crate::backend::mark_pages_reusable(streamed.thumb_png.as_ptr(), streamed.thumb_png.capacity());
         return;
     }
+    let observed_at = Instant::now();
+    let hash = streamed.hash;
+    if burst_repeats_last_capture(observed_at, hash) {
+        crate::backend::mark_pages_reusable(png.as_ptr(), png.capacity());
+        crate::backend::mark_pages_reusable(streamed.thumb_png.as_ptr(), streamed.thumb_png.capacity());
+        return;
+    }
     insert_image_entry(
-        streamed.hash,
+        hash,
         streamed.width,
         streamed.height,
         streamed.thumb_png,
@@ -211,6 +255,7 @@ fn ingest_streamed_png(
         now,
         cleanup_threshold,
     );
+    burst_record_capture(observed_at, hash);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -233,6 +278,13 @@ fn ingest_rgba_image(
         return;
     }
     let hash = image_hash(&rgba, width, height);
+    let observed_at = Instant::now();
+    if burst_repeats_last_capture(observed_at, hash) {
+        if let Some(png) = raw_png {
+            crate::backend::mark_pages_reusable(png.as_ptr(), png.capacity());
+        }
+        return;
+    }
 
     if width > 0 && height > 0 {
         let perf_thumb = crate::perf::PerfSpan::start("rust", "image.thumbnail_phase1");
@@ -265,6 +317,7 @@ fn ingest_rgba_image(
             now,
             cleanup_threshold,
         );
+        burst_record_capture(observed_at, hash);
     } else if let Some(png) = raw_png {
         crate::backend::mark_pages_reusable(png.as_ptr(), png.capacity());
     }
@@ -383,7 +436,14 @@ pub(crate) fn clipboard_monitor(
             continue;
         }
 
-        crate::backend::FAST_POLLS_REMAINING.store(0, Ordering::Relaxed);
+        crate::backend::FAST_POLLS_REMAINING.store(BURST_FAST_POLLS, Ordering::Relaxed);
+
+        let observed_at = Instant::now();
+        if burst_continues_previous_change(observed_at) {
+            if !running.load(Ordering::SeqCst) { return; }
+            thread::park_timeout(next_poll_interval());
+            continue;
+        }
 
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -441,7 +501,11 @@ pub(crate) fn clipboard_monitor(
                             0,
                         );
 
-                        persist_captured_text(&db, &history, &cleanup_threshold, item, text);
+                        let hash = item.content_hash();
+                        if !burst_repeats_last_capture(observed_at, hash) {
+                            persist_captured_text(&db, &history, &cleanup_threshold, item, text);
+                            burst_record_capture(observed_at, hash);
+                        }
                     }
                 }
             }
@@ -467,6 +531,36 @@ fn next_poll_interval() -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_capture_burst_folds_one_copy_into_one_capture() {
+        let _shared = crate::tests::shared_state_guard();
+        {
+            let mut burst = burst_lock();
+            burst.last_change = None;
+            burst.last_capture = None;
+        }
+
+        let first = Instant::now();
+        assert!(!burst_continues_previous_change(first), "the first observed change opens a burst");
+        assert!(burst_continues_previous_change(first + Duration::from_millis(100)), "the restore write lands inside the quiet window");
+        assert!(!burst_continues_previous_change(first + Duration::from_millis(1000)), "the trailing repeat write is a new observation");
+
+        burst_record_capture(first, 42);
+        assert!(burst_repeats_last_capture(first + Duration::from_millis(1000), 42), "a repeat of the captured content is folded into the same copy");
+        assert!(!burst_repeats_last_capture(first + Duration::from_millis(1000), 43), "a different content is a new copy");
+        assert!(!burst_repeats_last_capture(first + Duration::from_millis(2500), 42), "the repeat window expires");
+
+        burst_record_capture(first + Duration::from_millis(3000), 43);
+        assert!(burst_repeats_last_capture(first + Duration::from_millis(3000), 43), "the latest capture owns the repeat window");
+        assert!(!burst_repeats_last_capture(first + Duration::from_millis(3000), 42), "an older capture no longer suppresses writes");
+
+        {
+            let mut burst = burst_lock();
+            burst.last_change = None;
+            burst.last_capture = None;
+        }
+    }
 
     #[test]
     fn test_out_of_order_image_commit_keeps_snapshot_and_database_in_sync() {

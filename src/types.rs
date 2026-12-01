@@ -54,6 +54,13 @@ impl ClipboardEntry {
         }
     }
 
+    pub(crate) fn content_hash(&self) -> u64 {
+        match self {
+            ClipboardEntry::Text { text_hash, .. } => *text_hash,
+            ClipboardEntry::Image { hash, .. } => *hash,
+        }
+    }
+
     pub(crate) fn content_type(&self) -> i32 {
         match self {
             ClipboardEntry::Text { .. } => 0,
