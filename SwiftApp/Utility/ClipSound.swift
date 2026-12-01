@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon
 import Foundation
 import os
 
@@ -134,6 +135,56 @@ enum ClipSound {
     private static let soundsDirectory = URL(fileURLWithPath: "/System/Library/Sounds", isDirectory: true)
     private static let soundExtensions = ["aiff", "aif", "caf", "wav"]
     private static let watcherStarted = OSAllocatedUnfairLock(initialState: false)
+    @MainActor
+    private static func isCopyShortcut(keyCode: UInt16) -> Bool {
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else {
+            errorLog("ClipSound: no ASCII-capable keyboard layout data — ⌘C/⌘X detection unavailable")
+            return false
+        }
+        let layoutData = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        return layoutData.withUnsafeBytes { buffer -> Bool in
+            guard let layout = buffer.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else {
+                return false
+            }
+            var deadKeyState: UInt32 = 0
+            var length = 0
+            var characters = [UniChar](repeating: 0, count: 4)
+            let status = UCKeyTranslate(
+                layout,
+                keyCode,
+                UInt16(kUCKeyActionDown),
+                0,
+                UInt32(LMGetKbdType()),
+                OptionBits(kUCKeyTranslateNoDeadKeysMask),
+                &deadKeyState,
+                characters.count,
+                &length,
+                &characters
+            )
+            guard status == noErr, length == 1 else { return false }
+            return characters[0] == UniChar(UInt8(ascii: "c")) || characters[0] == UniChar(UInt8(ascii: "x"))
+        }
+    }
+    private static let selectionWritingApps: Set<String> = ["com.tencent.xinWeChat"]
+    private static let copyKeyWindowNs: UInt64 = 1_000_000_000
+    private static let lastCopyKeyNs = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+    private static func shouldPlayCopy() -> Bool {
+        guard let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+              selectionWritingApps.contains(bundleID) else { return true }
+        let now = DispatchTime.now().uptimeNanoseconds
+        let pressedRecently = lastCopyKeyNs.withLock { last -> Bool in
+            let recent = last != 0 && now &- last < copyKeyWindowNs
+            if recent { last = 0 }
+            return recent
+        }
+        if !pressedRecently {
+            debugLog("[sound] skipped copy sound: \(bundleID) wrote the pasteboard without ⌘C/⌘X")
+        }
+        return pressedRecently
+    }
+
     private static let watcherActive = OSAllocatedUnfairLock(initialState: false)
     @MainActor private static var keyMonitor: Any?
 
@@ -215,11 +266,15 @@ enum ClipSound {
         guard !alreadyStarted else { return }
         watcherActive.withLock { $0 = true }
         preload()
-        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { event in
+        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             guard isCopyEnabled, event.modifierFlags.contains(.command) else { return }
-            guard let key = event.charactersIgnoringModifiers?.lowercased(),
-                  key == "c" || key == "x" else { return }
-            preload()
+            if event.type == .flagsChanged {
+                preload()
+                return
+            }
+            guard MainActor.assumeIsolated({ isCopyShortcut(keyCode: event.keyCode) }) else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            lastCopyKeyNs.withLock { $0 = now }
             clipboard_nudge_monitor()
         }
         let thread = Thread {
@@ -229,7 +284,9 @@ enum ClipSound {
                 guard watcherActive.withLock({ $0 }) else { return }
                 if observed > seen {
                     seen = observed
-                    playCopy()
+                    if isCopyEnabled && shouldPlayCopy() {
+                        playCopy()
+                    }
                 }
             }
         }
