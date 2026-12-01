@@ -184,6 +184,14 @@ extension InlineSettingsView {
             windowBackgroundRow
             sectionDivider().padding(.vertical, 7)
             settingToggleRow(
+                icon: "figure.walk.motion",
+                iconColor: disableAnimations ? Color.accentColor : theme.secondaryText,
+                title: "关闭动画",
+                desc: "取消弹窗、预览、引导等所有动画；系统开启「减弱动态效果」时也会关闭。",
+                isOn: $disableAnimations
+            )
+            sectionDivider().padding(.vertical, 7)
+            settingToggleRow(
                 icon: "menubar.rectangle",
                 iconColor: showMenuBarIcon ? Color.accentColor : theme.secondaryText,
                 title: "显示菜单栏图标",

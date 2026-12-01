@@ -18,6 +18,7 @@ struct InlineSettingsView: View {
     @AppStorage(ClipSound.pasteEnabledKey) var clipPasteSoundEnabled = false
     @AppStorage(ClipSound.copySoundKey) var clipCopySound = ClipSound.defaultCopySound
     @AppStorage(ClipSound.pasteSoundKey) var clipPasteSound = ClipSound.defaultPasteSound
+    @AppStorage(ReduceMotionState.manualKey) var disableAnimations = false
     @State var showMenuBarIcon = UserDefaults.standard.object(forKey: "ShowMenuBarIcon") as? Bool ?? true
     @State var cleanupThreshold: Double = {
         let saved = UserDefaults.standard.integer(forKey: "CleanupThreshold")

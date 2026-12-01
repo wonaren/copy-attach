@@ -14,9 +14,12 @@ final class ReduceMotionState: @unchecked Sendable {
 
     private init() {}
 
+    static let manualKey = "ManualReduceMotion"
+
     static func readPreference() -> Bool {
-        CFPreferencesCopyAppValue("reduceMotion" as CFString,
-                                  "com.apple.universalaccess" as CFString) as? Bool ?? false
+        UserDefaults.standard.bool(forKey: manualKey)
+            || CFPreferencesCopyAppValue("reduceMotion" as CFString,
+                                         "com.apple.universalaccess" as CFString) as? Bool ?? false
     }
 
     func current() -> Bool {

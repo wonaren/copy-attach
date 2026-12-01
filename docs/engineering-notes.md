@@ -246,7 +246,7 @@ PopupHostingView 的 `.scrollWheel` local monitor 在 ScrollView 消费事件之
 
 ### 减弱动态效果（Reduce Motion）
 
-系统「辅助功能 → 显示 → 减弱动态效果」开启时，所有动画统一走 `ReduceMotion`（`Utility/AppleMotion.swift`），**唯一来源**，不要在调用点各写一遍判断：
+系统「辅助功能 → 显示 → 减弱动态效果」开启，或设置「通用 → 关闭动画」（UserDefaults `ManualReduceMotion`，与系统值取或，走同一个 250ms TTL 缓存）开启时，所有动画统一走 `ReduceMotion`（`Utility/AppleMotion.swift`），**唯一来源**，不要在调用点各写一遍判断：
 
 | 入口 | 语义 |
 |---|---|
@@ -264,6 +264,8 @@ PopupHostingView 的 `.scrollWheel` local monitor 在 ScrollView 消费事件之
 **不能只靠通知刷新**：第一版（0.113.7-dev）在 `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` 里重读偏好，实测**用户从系统设置打开开关后弹窗依旧带动画**——通知在 `defaults write` 路径下完全不发（探针监听 40s 无回调），真实系统设置路径也未能确认送达。现改为 **250ms TTL 缓存 + 每次读都校验新鲜度**（`ReduceMotionState.current()`，`NSLock` 保护）：绝大多数调用只做一次时间比较（实测 37ns + 16ns 锁），过期才真正读一次 CFPreferences（实测 314–499ns）。代价是开关切换后最多 250ms 生效，收益是**完全不依赖任何通知送达**。实测（同一份代码的独立探针）：进程以 `reduceMotion=false` 启动，外部改偏好后 t=1.5s 时 `isOn` 变 true、`duration(0.2)` 变 0、`scale(1.06)` 变 1.0。因为不再是 `@Observable`，SwiftUI 侧不做属性级重算——但所有调用点都在**动画决策点**（`withAnimation` 参数、`ctx.duration`、`body` 里的 `animation(_:)` 参数），届时读到的就是新鲜值。
 
 **`@Environment(\.accessibilityReduceMotion)` 同样是 stale 的，不能用来替代 `ReduceMotion`**：实测（探针 app）进程以 `reduceMotion=false` 启动、外部把偏好改成 true 后，**连新建的 `NSHostingView` 视图树里该 environment 值仍然是 false**；只有「以 pref=true 启动」时才正确。也就是说它和 `NSWorkspace.accessibilityDisplayShouldReduceMotion` 同源、同样在进程内缓存到退出。`QuickSlotSettings` 原来用它，属于同类缺陷，已统一改走 `ReduceMotion`。
+
+**`.titled` 窗口的系统出场动画要单独关**：主弹窗与设置窗是 `.titled`，AppKit 在 `orderFront` 时默认（`animationBehavior = .default`）播一段约 80ms 的缩放（用户录屏逐帧拟合：首帧 1.015，第 6 帧回到 1.0），它不经过任何 `NSAnimationContext`，`ReduceMotion` 管不到。现在两处 `orderFront` 前按 `ReduceMotion.isOn` 设 `.none` / `.default`，改后录屏首帧即与稳态逐像素一致（误差 0.13→0）。无边框面板没有这段动画，其余 HUD/引导/更新窗已固定 `.none`。
 
 **纯透明度淡入淡出也归零**：第一版（0.113.7-dev）按 Apple「用交叉淡化替代位移」的说法保留了 alpha 动画（弹窗开合 0.2s/0.15s、侧边预览 0.14s、HUD、更新完成窗、聚光灯 scrim），结果用户打开开关后仍能明显看到弹窗淡入——这正是「呼出窗口时还是有动画」的直接来源。现全部走 `ReduceMotion.duration(_:)` 归零。`NSAnimationContext` 时长为 0 时 completion 仍会立刻回调（实测 0.0001s），所以 `lifecycleState = .open` 等状态机不受影响。
 

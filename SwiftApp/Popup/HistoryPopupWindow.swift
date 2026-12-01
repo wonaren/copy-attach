@@ -274,6 +274,7 @@ class HistoryPopupWindow: NSPanel {
 
         self.level = .floating
         self.acceptsMouseMovedEvents = true
+        self.animationBehavior = reduceMotion ? .none : .default
 
         self.orderFrontRegardless()
         self.makeKey()

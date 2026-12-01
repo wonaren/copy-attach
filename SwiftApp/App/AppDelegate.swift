@@ -372,6 +372,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 debugLog("Found existing settings window by title")
                 settingsWindow = window
                 window.center()
+                window.animationBehavior = ReduceMotion.isOn ? .none : .default
                 window.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
                 return
@@ -420,6 +421,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settingsHostingController = content
 
         window.center()
+        window.animationBehavior = ReduceMotion.isOn ? .none : .default
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         self.settingsWindow = window
