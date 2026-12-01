@@ -22,6 +22,7 @@ class HistoryPopupWindow: NSPanel {
     private var mouseUpWatcher: Timer?
     private var postDragClickMonitor: Any?
     private var closeGuaranteeTimer: Timer?
+    private weak var backdropMaterial: NSVisualEffectView?
     private var previewSessionToken: UUID?
 
     private var popupHostingView: PopupHostingView?
@@ -72,7 +73,7 @@ class HistoryPopupWindow: NSPanel {
 
     private static var fadeInDuration: TimeInterval { ReduceMotion.duration(0.2) }
 
-    private static var fadeOutDuration: TimeInterval { ReduceMotion.duration(0.15) }
+    private static var fadeOutDuration: TimeInterval { ReduceMotion.duration(0.1) }
 
     private var closeSessionGeneration: UInt64 = 0
 
@@ -241,7 +242,8 @@ class HistoryPopupWindow: NSPanel {
         closeGuaranteeTimer = nil
 
         let reduceMotion = ReduceMotion.isOn
-        let fadeIn = reduceMotion ? 0 : 0.2
+        let fadeIn = reduceMotion ? 0 : 0.08
+        let blurIn = reduceMotion ? 0 : 0.22
         self.alphaValue = fadeIn > 0 ? 0 : 1
         debugLog("show(): reduceMotion=\(reduceMotion) fadeIn=\(fadeIn)")
 
@@ -261,6 +263,8 @@ class HistoryPopupWindow: NSPanel {
         material.blendingMode = .behindWindow
         material.state = .active
         material.autoresizingMask = [.width, .height]
+        material.alphaValue = blurIn > 0 ? 0 : 1
+        backdropMaterial = material
         clip.addSubview(material)
         hosting.frame = clip.bounds
         clip.addSubview(hosting)
@@ -270,7 +274,7 @@ class HistoryPopupWindow: NSPanel {
         hosting.layer?.anchorPoint = CGPoint(x: 0, y: 0)
         hosting.layer?.position = .zero
 
-        applyContentScale(reduceMotion ? 1.0 : 1.06, to: hosting, layer: hosting.layer!)
+        applyContentScale(reduceMotion ? 1.0 : 1.04, to: hosting, layer: hosting.layer!)
 
         self.level = .floating
         self.acceptsMouseMovedEvents = true
@@ -284,6 +288,11 @@ class HistoryPopupWindow: NSPanel {
                 ctx.duration = fadeIn
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 self.animator().alphaValue = 1
+            })
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = blurIn
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+                material.animator().alphaValue = 1
             }, completionHandler: { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self = self, self.closeSessionGeneration == session, self.lifecycleState == .opening else { return }
@@ -294,13 +303,14 @@ class HistoryPopupWindow: NSPanel {
             self.lifecycleState = .open
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + fadeIn + 0.1) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + blurIn + 0.1) { [weak self] in
             guard let self, self.closeSessionGeneration == session,
                   self.lifecycleState == .opening,
                   self.closeGuaranteeTimer == nil,
-                  self.alphaValue < 0.5 else { return }
+                  self.alphaValue < 0.5 || material.alphaValue < 0.5 else { return }
             debugLog("show(): fade-in dropped; snapping window visible")
             self.alphaValue = 1
+            material.alphaValue = 1
             self.lifecycleState = .open
         }
 
@@ -359,6 +369,7 @@ class HistoryPopupWindow: NSPanel {
             _ = hosting.becomeFirstResponder()
         }
 
+        backdropMaterial?.alphaValue = 1
         let fadeIn = Self.fadeInDuration
         if fadeIn > 0 {
             NSAnimationContext.runAnimationGroup({ ctx in
@@ -555,7 +566,7 @@ class HistoryPopupWindow: NSPanel {
         if fadeOut > 0 {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = fadeOut
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
                 self.animator().alphaValue = 0
             }, completionHandler: { [weak self] in
                 MainActor.assumeIsolated {

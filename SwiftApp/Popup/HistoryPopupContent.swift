@@ -394,7 +394,6 @@ struct HistoryPopupContent: View {
                 .zIndex(999)
             }
         }
-        .blur(radius: isDismissing ? ReduceMotion.blur(16.0) : 0.0)
         .opacity(isDismissing ? 0.0 : 1.0)
         .frame(width: popupWidth, height: popupHeight)
         .animation(ReduceMotion.animation(.easeOut(duration: 0.18)), value: backend.items.isEmpty)
@@ -502,7 +501,7 @@ struct HistoryPopupContent: View {
             editingItemId = nil
             editingText = ""
             rowsReadyForAnimation = false
-            popupWindow?.setContentScale(1.06)
+            popupWindow?.setContentScale(1.04)
             isDismissing = false
             toastDismissTask?.cancel()
             toastDismissTask = nil
@@ -514,7 +513,7 @@ struct HistoryPopupContent: View {
             isCommandPressed = commandSides.left
             isRightCommandPressed = commandSides.right
 
-            let openDuration = 0.2
+            let openDuration = 0.22
             popupWindow?.animateContentScale(to: 1.0, response: openDuration, damping: 0.85)
 
             DispatchQueue.main.asyncAfter(deadline: .now() + openDuration + 0.05) {
@@ -541,8 +540,7 @@ struct HistoryPopupContent: View {
         .onReceive(NotificationCenter.default.publisher(for: popupWillDismissNotification)) { _ in
             QuickSlotDialWindow.shared.hide()
             closeHoverPreview()
-            popupWindow?.animateContentScale(to: 1.04, response: 0.15, damping: 1)
-            withAnimation(ReduceMotion.animation(.easeOut(duration: 0.15))) {
+            withAnimation(ReduceMotion.animation(.easeIn(duration: 0.1))) {
                 isDismissing = true
             }
         }
