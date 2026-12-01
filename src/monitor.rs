@@ -126,6 +126,7 @@ fn persist_captured_text(
         Ok((row_id, removed)) => {
             publish_persisted_entry(&mut hist, item, row_id, &removed);
             crate::backend::mark_history_changed();
+            crate::backend::mark_captured();
             crate::perf::perf_instant("rust", "capture.text", Some("text"));
         }
         Err(()) => crate::error_log!("CopyAttach: failed to insert text entry to DB"),
@@ -163,6 +164,7 @@ fn insert_image_entry(
 
     let entry_id = item.entry_id();
     history.lock().unwrap().push(item);
+    crate::backend::mark_captured();
     crate::perf::perf_instant("rust", "capture.image_phase1", Some("image"));
 
     let job = ImagePhase2Job {
@@ -378,9 +380,11 @@ pub(crate) fn clipboard_monitor(
 
         if observed_change_count.is_none() || is_self_write {
             if !running.load(Ordering::SeqCst) { return; }
-            thread::park_timeout(Duration::from_millis(POLL_INTERVAL_MS));
+            thread::park_timeout(next_poll_interval());
             continue;
         }
+
+        crate::backend::FAST_POLLS_REMAINING.store(0, Ordering::Relaxed);
 
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -445,7 +449,19 @@ pub(crate) fn clipboard_monitor(
         }
 
         if !running.load(Ordering::SeqCst) { return; }
-        thread::park_timeout(Duration::from_millis(POLL_INTERVAL_MS));
+        thread::park_timeout(next_poll_interval());
+    }
+}
+
+fn next_poll_interval() -> Duration {
+    let remaining = &crate::backend::FAST_POLLS_REMAINING;
+    let took_fast = remaining
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok();
+    if took_fast {
+        Duration::from_millis(crate::backend::FAST_POLL_INTERVAL_MS)
+    } else {
+        Duration::from_millis(POLL_INTERVAL_MS)
     }
 }
 

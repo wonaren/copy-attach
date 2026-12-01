@@ -115,7 +115,7 @@ Homebrew cask 维护在独立仓库 `wonaren/homebrew-tap`（安装命令 `brew 
 | `monitor.rs` | 后台线程每 500ms 轮询剪贴板，changeCount 轻量检测，write-through DB，ignore rules 过滤。图片 Phase 2 单 worker + 单槽有界队列（背压） |
 | `ignore.rs` | 捕获时忽略规则：按 app bundle ID、类型、短文本阈值过滤 |
 | `image.rs` | 解码 PNG/JPEG/GIF/WebP/BMP/TIFF，**编码只有 PNG**（存储 blob 恒为 PNG），CatmullRom 缩略图（等比 fit 进行显示框 920×200px），FNV-1a 内容哈希 |
-| `backend.rs` | `OnceLock<Backend>` 单例，entry_id（AtomicU64），HISTORY_REVISION / IMAGE_ENCODING_COUNTER 原子计数器，自写抑制，变更等待 FFI |
+| `backend.rs` | `OnceLock<Backend>` 单例，entry_id（AtomicU64），HISTORY_REVISION / IMAGE_ENCODING_COUNTER 原子计数器，自写抑制，变更等待 FFI，捕获计数（`clipboard_capture_count` / `clipboard_wait_for_capture`，只在 monitor 真实捕获时 +1，驱动复制音效；粘贴/撤销/删除不计）；`clipboard_nudge_monitor` 唤醒 monitor 并进入 30×15ms 快速轮询窗口（音效开启时由 Swift 全局 ⌘ 按键监听触发，捕获到变化即退出快速窗口，空闲仍是 500ms） |
 | `perf.rs` | 流畅度仪表（`__CA_PERF__`）及 4 个控制/探针 FFI |
 | `types.rs` | 核心领域模型（ClipboardEntry / HistoryItem 等） |
 | `macos.rs` | NSPasteboard changeCount + 文件 URL 读写，CGEventPost Cmd+V，AXIsProcessTrusted。cfg-gated，非 macOS 用空桩 |
@@ -142,7 +142,7 @@ Homebrew cask 维护在独立仓库 `wonaren/homebrew-tap`（安装命令 `brew 
 **LSUIElement agent app**：`Info.plist` 设 `LSUIElement=true`，无 Dock 图标，只以 MenuBarExtra + 浮动 NSPanel 存在。级联后果：① 它不是合法粘贴目标——`CGEventPostToPid` 的目标 pid 绝不能是自身；② nonactivating panel 上浮期间 agent 收不到 `applicationDidBecomeActive`，预览捏合手势需 `NSApp.activate(ignoringOtherApps:)` 真实激活；③ 主弹窗与设置窗用 `.titled + .fullSizeContentView` 隐藏标题栏以拿到系统圆角（其余面板仍为无边框 NSPanel）。
 
 ```
-SwiftApp/（共 68 个 .swift 文件）
+SwiftApp/（共 69 个 .swift 文件）
   ├── CopyAttachApp.swift              ← @main, MenuBarExtra, 单实例守卫
   ├── ClipboardBackend.swift           ← Rust FFI 封装，@Observable，快照/历史变更等待器
   ├── HotkeyManager.swift              ← Carbon + NSEvent 双注册，录制模式
@@ -157,7 +157,7 @@ SwiftApp/（共 68 个 .swift 文件）
   ├── Backend/                         ← 数据模型与缓存（6 文件：ClipboardItem / ImageDecode / AppIcon缓存 / PackedSnapshot / PasteDeliveryMode / PreviewDecodeGate）
   ├── Stress/                          ← 压力测试面板与视图模型（2 文件，依赖 STRESS=1 构建）
   ├── Update/                          ← 更新检查（并行竞速 + 缓存）、弹窗更新按钮、更新完成小窗与下载（4 文件，GitHub 优先，蓝奏云兜底）
-  └── Utility/                         ← 工具与埋点（5 文件：AppleMotion / DebugLog / VisualWidth / PerfTrace / PerfSelfCheck）
+  └── Utility/                         ← 工具与埋点（6 文件：AppleMotion / ClipSound / DebugLog / VisualWidth / PerfTrace / PerfSelfCheck）
 ```
 
 **关键 FFI 模式**：
@@ -202,7 +202,7 @@ SwiftApp/（共 68 个 .swift 文件）
 
 ## FFI 接口
 
-`SwiftApp/CopyAttach-Bridging-Header.h` 声明 **74 个** `extern "C"` 函数（与 Rust 导出 1:1 匹配：68 个在 `src/ffi/` 8 个子模块，2 个在 `src/backend.rs`，4 个在 `src/perf.rs`），涵盖生命周期、查询、快照、图片加载/预览解码、粘贴、快捷槽位、权限、删除/撤销/收藏/备注、ignore rules、备份/恢复、存储统计、历史变更事件与性能仪表。新接口需同步 `src/ffi/`（或所属 Rust 模块）、Bridging Header 与 `ClipboardBackend.swift`。
+`SwiftApp/CopyAttach-Bridging-Header.h` 声明 **77 个** `extern "C"` 函数（与 Rust 导出 1:1 匹配：68 个在 `src/ffi/` 8 个子模块，5 个在 `src/backend.rs`，4 个在 `src/perf.rs`），涵盖生命周期、查询、快照、图片加载/预览解码、粘贴、快捷槽位、权限、删除/撤销/收藏/备注、ignore rules、备份/恢复、存储统计、历史变更事件与性能仪表。新接口需同步 `src/ffi/`（或所属 Rust 模块）、Bridging Header 与 `ClipboardBackend.swift`。
 
 ## 代码签名与数据隔离
 

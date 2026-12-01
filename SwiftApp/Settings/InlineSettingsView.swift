@@ -14,6 +14,10 @@ struct InlineSettingsView: View {
     @AppStorage(HistoryPopupContent.textSidePreviewEnabledKey) var textSidePreviewEnabled = false
     @AppStorage(HistoryPopupContent.imageSidePreviewEnabledKey) var imageSidePreviewEnabled = true
     @AppStorage(HistoryPopupContent.popupBackgroundOpacityKey) var popupBackgroundOpacity = HistoryPopupContent.popupBackgroundOpacityDefault
+    @AppStorage(ClipSound.copyEnabledKey) var clipCopySoundEnabled = false
+    @AppStorage(ClipSound.pasteEnabledKey) var clipPasteSoundEnabled = false
+    @AppStorage(ClipSound.copySoundKey) var clipCopySound = ClipSound.defaultCopySound
+    @AppStorage(ClipSound.pasteSoundKey) var clipPasteSound = ClipSound.defaultPasteSound
     @State var showMenuBarIcon = UserDefaults.standard.object(forKey: "ShowMenuBarIcon") as? Bool ?? true
     @State var cleanupThreshold: Double = {
         let saved = UserDefaults.standard.integer(forKey: "CleanupThreshold")

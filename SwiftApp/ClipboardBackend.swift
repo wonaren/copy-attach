@@ -159,6 +159,7 @@ class ClipboardBackend {
     }
 
     func stop() {
+        ClipSound.shutdown()
         stopHistoryWaiter()
         clearThumbnailCache()
         if let observer = sourceAppObserver {
@@ -175,6 +176,7 @@ class ClipboardBackend {
             let perfOpen = PerfSpan.start("swift", "popup.visible_setup")
             popupOpenPerfUs = Perf.nowUs()
             popupOpenPerfPending = items.isEmpty
+            ClipSound.preload()
             refreshPermission()
             refresh()
             startHistoryWaiter()
@@ -434,6 +436,7 @@ class ClipboardBackend {
             return
         }
         if mode == .clipboardOnly {
+            ClipSound.playPaste()
             debugLog("performQuickPaste: slot \(slot) copied to the pasteboard (clipboard-only mode)")
             return
         }
@@ -443,6 +446,8 @@ class ClipboardBackend {
         }
         if clipboard_send_paste(prepared) == 0 {
             errorLog("performQuickPaste: ⌘V delivery failed for slot \(slot) (pid \(prepared))")
+        } else {
+            ClipSound.playPaste()
         }
     }
 
@@ -697,6 +702,7 @@ class ClipboardBackend {
         dismiss()
 
         if mode == .clipboardOnly {
+            ClipSound.playPaste()
             perfPaste?.end()
             if refreshAfter {
                 reloadItems()
@@ -719,7 +725,9 @@ class ClipboardBackend {
         }
 
         let delivered = clipboard_send_paste(pid) != 0
-        if !delivered {
+        if delivered {
+            ClipSound.playPaste()
+        } else {
             errorLog("pasteEntryById: ⌘V delivery failed for entry \(entryId) (pid \(pid))")
         }
 

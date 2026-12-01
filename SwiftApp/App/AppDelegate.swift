@@ -127,6 +127,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             startFailures = 0
             databaseUnusable = false
+            ClipSound.startCaptureWatcher()
             OnboardingGuide.shared.startIfNeeded()
         case .retryable:
             startFailures += 1

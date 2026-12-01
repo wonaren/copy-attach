@@ -158,6 +158,49 @@ pub extern "C" fn clipboard_wait_for_history_change(since: u64, timeout_ms: u64)
     }
 }
 
+static CAPTURE_EVENT: OnceLock<Arc<(Mutex<u64>, Condvar)>> = OnceLock::new();
+
+fn capture_event() -> &'static (Mutex<u64>, Condvar) {
+    CAPTURE_EVENT.get_or_init(|| Arc::new((Mutex::new(0), Condvar::new())))
+}
+
+pub(crate) fn mark_captured() {
+    let (m, cv) = capture_event();
+    let mut count = m.lock().unwrap_or_else(|e| e.into_inner());
+    *count += 1;
+    cv.notify_all();
+}
+
+pub(crate) const FAST_POLL_INTERVAL_MS: u64 = 15;
+const FAST_POLL_BURST: u64 = 30;
+pub(crate) static FAST_POLLS_REMAINING: AtomicU64 = AtomicU64::new(0);
+
+#[no_mangle]
+pub extern "C" fn clipboard_nudge_monitor() {
+    let Some(b) = try_backend() else { return };
+    FAST_POLLS_REMAINING.store(FAST_POLL_BURST, Ordering::Relaxed);
+    let handle = b.monitor_handle.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(h) = handle.as_ref() {
+        h.thread().unpark();
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn clipboard_capture_count() -> u64 {
+    let (m, _) = capture_event();
+    *m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[no_mangle]
+pub extern "C" fn clipboard_wait_for_capture(since: u64, timeout_ms: u64) -> u64 {
+    let (m, cv) = capture_event();
+    let count = m.lock().unwrap_or_else(|e| e.into_inner());
+    let (guard, _timeout) = cv
+        .wait_timeout_while(count, Duration::from_millis(timeout_ms), |c| *c <= since)
+        .unwrap_or_else(|e| e.into_inner());
+    *guard
+}
+
 #[no_mangle]
 pub extern "C" fn clipboard_history_counters(
     out_revision: *mut u64,

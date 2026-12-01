@@ -64,6 +64,8 @@ extension InlineSettingsView {
             }
             sectionDivider().padding(.vertical, 7)
             richTextDragRow
+            sectionDivider().padding(.vertical, 7)
+            clipSoundRow
         }
         .sheet(isPresented: $showRichTextListSheet) {
             richTextAppListSheet
@@ -107,6 +109,72 @@ extension InlineSettingsView {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var clipSoundRow: some View {
+        let anyOn = clipCopySoundEnabled || clipPasteSoundEnabled
+        return HStack(spacing: 12) {
+            Image(systemName: anyOn ? "speaker.wave.2.fill" : "speaker.slash")
+                .font(.system(size: 15))
+                .foregroundColor(anyOn ? Color.accentColor : theme.secondaryText)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("音效")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(theme.primaryText)
+                Text("复制或粘贴时播放系统音效。")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(theme.secondaryText)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 6) {
+                clipSoundControl(title: "复制",
+                                 isOn: $clipCopySoundEnabled,
+                                 selection: $clipCopySound)
+                clipSoundControl(title: "粘贴",
+                                 isOn: $clipPasteSoundEnabled,
+                                 selection: $clipPasteSound)
+            }
+        }
+        .padding(.vertical, 4)
+        .onChange(of: clipCopySoundEnabled) { _, newValue in
+            if newValue { ClipSound.preload() }
+        }
+        .onChange(of: clipPasteSoundEnabled) { _, newValue in
+            if newValue { ClipSound.preload() }
+        }
+    }
+
+    private func clipSoundControl(title: String, isOn: Binding<Bool>, selection: Binding<String>) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 11.5))
+                .foregroundColor(theme.secondaryText)
+            Picker("", selection: selection) {
+                ForEach(ClipSound.availableSounds, id: \.self) { name in
+                    Text(name).tag(name)
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+            .onChange(of: selection.wrappedValue) { _, newValue in
+                ClipSound.play(named: newValue)
+            }
+            Button {
+                ClipSound.play(named: selection.wrappedValue)
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 10))
+                    .foregroundColor(theme.secondaryText)
+            }
+            .buttonStyle(.plain)
+            .help("试听")
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
     }
 
     private var richTextDragRow: some View {

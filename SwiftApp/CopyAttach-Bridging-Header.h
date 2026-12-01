@@ -4,6 +4,9 @@
 
 uint64_t clipboard_wait_for_history_change(uint64_t since, uint64_t timeout_ms);
 int32_t clipboard_history_counters(uint64_t* out_revision, uint64_t* out_image_encoding);
+uint64_t clipboard_capture_count(void);
+uint64_t clipboard_wait_for_capture(uint64_t since, uint64_t timeout_ms);
+void clipboard_nudge_monitor(void);
 
 int32_t clipboard_set_perf_enabled(int32_t state);
 int32_t clipboard_perf_enabled(void);
