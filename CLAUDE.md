@@ -232,7 +232,7 @@ CI（`.github/workflows/build.yml`）签名步骤关键：`build` job 必须声�
 
 ## 测试覆盖
 
-- Rust 单元测试：`src/tests/` 目录模块（11 个子模块：backend / backup / cleanup / db / history / image / migration / quick_slots / search / soft_delete / soft_delete_real）+ `src/bench_tests/`（cfg-gated on `test` + `stress-test`，4 个子模块：thresholds / images / memory_probe / side_table）+ 非测试模块内联 `#[test]`（29 个）。默认特性 `cargo test` 共 194 个用例（191 运行 + 3 `#[ignore]`）；启用 `--features stress-test,demo-data` 共 200 个（196 + 4 `#[ignore]`）。
+- Rust 单元测试：`src/tests/` 目录模块（10 个子模块：backend / backup / cleanup / db / history / image / quick_slots / search / soft_delete / soft_delete_real）+ `src/bench_tests/`（cfg-gated on `test` + `stress-test`，4 个子模块：thresholds / images / memory_probe / side_table）+ 非测试模块内联 `#[test]`（29 个）。默认特性 `cargo test` 共 196 个用例（193 运行 + 3 `#[ignore]`）。
 - 综合压测与竞态/故障注入套件：`docs/stress-test-plan.md` 与 `scripts/stress/`（12 个脚本：`common.sh` / `prepare.sh` / `rust_suite.sh` / `data_suite.sh` / `ui_suite.sh` / `race_suite.sh` / `fault_suite.sh` / `soak_suite.sh` / `popup_cycles.sh` / `thumb_probe.sh` / `invariants.py` / `crash_scan.sh`）。
 
 ## 详细设计原理
