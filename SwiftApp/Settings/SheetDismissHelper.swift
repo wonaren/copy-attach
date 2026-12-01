@@ -109,4 +109,105 @@ extension View {
     func sheetDismissOnOutsideClick(onDismiss: @escaping () -> Void) -> some View {
         modifier(SheetDismissOnOutsideClickModifier(onDismiss: onDismiss))
     }
+
+    @ViewBuilder
+    func settingsPanel(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View) -> some View {
+        if ReduceMotion.isOn {
+            background(
+                WindowPanelPresenter(isPresented: isPresented, content: AnyView(content())),
+                alignment: .center
+            )
+        } else {
+            sheet(isPresented: isPresented, content: content)
+        }
+    }
+}
+
+private struct WindowPanelPresenter: NSViewRepresentable {
+    @Binding var isPresented: Bool
+    let content: AnyView
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        view.setFrameSize(NSSize(width: 1, height: 1))
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if isPresented {
+            guard context.coordinator.panel == nil else { return }
+            let hosting = NSHostingController(rootView: content)
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 470, height: 400),
+                                styleMask: [.titled, .closable, .fullSizeContentView],
+                                backing: .buffered,
+                                defer: false)
+            panel.title = "CopyAttach"
+            panel.titleVisibility = .hidden
+            panel.titlebarAppearsTransparent = true
+            panel.titlebarSeparatorStyle = .none
+            panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            panel.standardWindowButton(.zoomButton)?.isHidden = true
+            panel.isReleasedWhenClosed = false
+            panel.hidesOnDeactivate = false
+            panel.isOpaque = false
+            panel.backgroundColor = NSColor(white: 0, alpha: 0.001)
+            panel.animationBehavior = .none
+            panel.collectionBehavior = [.fullScreenAuxiliary]
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 470, height: 400))
+            let material = NSVisualEffectView(frame: container.bounds)
+            material.material = .underWindowBackground
+            material.blendingMode = .behindWindow
+            material.state = .active
+            material.autoresizingMask = [.width, .height]
+            container.addSubview(material)
+            hosting.view.frame = container.bounds
+            hosting.view.autoresizingMask = [.width, .height]
+            container.addSubview(hosting.view)
+            panel.contentView = container
+            context.coordinator.panel = panel
+            context.coordinator.onClose = {
+                DispatchQueue.main.async { isPresented = false }
+            }
+            context.coordinator.observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: panel,
+                queue: .main
+            ) { [weak coordinator = context.coordinator] _ in
+                MainActor.assumeIsolated { coordinator?.onClose?() }
+            }
+            if let parent = nsView.window {
+                let origin = NSPoint(x: parent.frame.midX - 235, y: parent.frame.midY - 200)
+                panel.setFrameOrigin(origin)
+            } else {
+                panel.center()
+            }
+            panel.orderFrontRegardless()
+            panel.makeKey()
+        } else {
+            context.coordinator.close()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    final class Coordinator {
+        var panel: NSPanel?
+        var onClose: (() -> Void)?
+        var observer: NSObjectProtocol?
+        func close() {
+            guard let panel else { return }
+            self.panel = nil
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
+                self.observer = nil
+            }
+            panel.orderOut(nil)
+            panel.close()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.close()
+    }
 }

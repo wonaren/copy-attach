@@ -67,7 +67,7 @@ extension InlineSettingsView {
             sectionDivider().padding(.vertical, 7)
             clipSoundRow
         }
-        .sheet(isPresented: $showRichTextListSheet) {
+        .settingsPanel(isPresented: $showRichTextListSheet) {
             richTextAppListSheet
         }
     }

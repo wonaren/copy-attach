@@ -69,7 +69,7 @@ extension InlineSettingsView {
             }
             .padding(.vertical, 4)
         }
-        .sheet(isPresented: $showIgnoredAppsSheet) {
+        .settingsPanel(isPresented: $showIgnoredAppsSheet) {
             ignoredAppsListSheet
         }
     }

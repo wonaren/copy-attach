@@ -275,6 +275,8 @@ PopupHostingView 的 `.scrollWheel` local monitor 在 ScrollView 消费事件之
 
 `FilterTabStrip` 的拖动排序、`QuickSlotSettings` 的槽位交换原本各自用 `@Environment(\.accessibilityReduceMotion)` 判断，现统一改走 `ReduceMotion`（拖动本身是直接操作，保留跟手；只去掉让位弹簧与触感缩放）。
 
+**设置页里的二级弹层（`settingsPanel`）不能在关闭动画时继续用 `.sheet`**：SwiftUI 的 `.sheet` 在 macOS 上是一个 `SheetPresentationWindow`，出场走系统 ~270ms 弹簧，实测它对 `animationBehavior`、`NSWindowResizeTime` 与 `ReduceMotion` 全部无感（改窗口属性后录屏仍逐帧渐变）。现在 `SwiftApp/Settings/SheetDismissHelper.swift` 的 `settingsPanel(isPresented:content:)` 在 `ReduceMotion.isOn` 时改走 `WindowPanelPresenter`（`NSViewRepresentable` + `NSHostingController` + `NSPanel`：`.titled/.closable/.fullSizeContentView`、隐藏标题栏、`isOpaque=false`、`backgroundColor` alpha 0.001、`animationBehavior = .none`、`orderFrontRegardless()` 后 `makeKey()`），开关关闭时仍用原生 `.sheet`。**面板里必须铺 `NSVisualEffectView`（`.underWindowBackground` + `.behindWindow`）**：第一版直接把 hosting view 当 `contentView`，透明面板让深色主题的文字浮在桌面背景上、几乎看不清；设置主窗也是同样的材质栈，两者才一致。实测（100fps 录屏、裁剪到面板矩形逐帧比对）：开关开时打开与关闭各只有 1 帧变化；开关关时同一个弹层打开占约 21 帧、关闭约 70 帧，即原生动画确实恢复。无法关闭动画的只有系统自绘表面：快捷槽位的 `.popover` 与 `NSMenu`。
+
 ## 许可证体系
 
 - **激活庆祝时序**（三方协作）：激活成功且从未许可→有许可时，`LicenseManager.perform` 设置 `celebration` 并调 `licenseCelebrationDidStart()`，暂不关窗；`LicenseGateView` 观察到 celebration 后隐藏表单、窗口内播 `LicenseCelebrationView`（约 2s）；结束后 `finishCelebration()` → `AppDelegate.licenseCelebrationFinished()` 只启动 Rust 后端、不关窗——门禁回到激活确认视图，用户手动关闭（已许可时关闭不退出）。`startEntitlementTimer` 在 celebration 期间跳过维护续租。
