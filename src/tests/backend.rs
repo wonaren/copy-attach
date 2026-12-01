@@ -1595,3 +1595,29 @@ fn test_log_timestamp_is_utc_plus_8() {
         "2025-09-08 22:11:15 +0800"
     );
 }
+
+#[test]
+fn test_capture_count_monotonic_and_wait_returns_immediately_when_ahead() {
+    let _shared = shared_state_guard();
+    let before = crate::backend::clipboard_capture_count();
+    crate::backend::mark_captured();
+    let after = crate::backend::clipboard_capture_count();
+    assert_eq!(after, before + 1, "mark_captured must advance the counter by exactly one");
+
+    let observed = crate::backend::clipboard_wait_for_capture(before, 0);
+    assert!(
+        observed > before,
+        "wait_for_capture must return immediately when the counter already exceeds `since`"
+    );
+}
+
+#[test]
+fn test_wait_for_capture_times_out_without_advancing() {
+    let _shared = shared_state_guard();
+    let before = crate::backend::clipboard_capture_count();
+    let observed = crate::backend::clipboard_wait_for_capture(before, 20);
+    assert_eq!(
+        observed, before,
+        "wait_for_capture must return the unchanged counter on timeout"
+    );
+}

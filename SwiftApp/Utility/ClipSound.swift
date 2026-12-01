@@ -15,7 +15,7 @@ final class ClipSoundEngine: @unchecked Sendable {
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: engine,
-            queue: nil
+            queue: OperationQueue()
         ) { [weak self] _ in
             guard let self else { return }
             self.lock.withLock {
@@ -134,6 +134,7 @@ enum ClipSound {
     private static let soundsDirectory = URL(fileURLWithPath: "/System/Library/Sounds", isDirectory: true)
     private static let soundExtensions = ["aiff", "aif", "caf", "wav"]
     private static let watcherStarted = OSAllocatedUnfairLock(initialState: false)
+    private static let watcherActive = OSAllocatedUnfairLock(initialState: false)
     @MainActor private static var keyMonitor: Any?
 
     static let availableSounds: [String] = {
@@ -187,7 +188,16 @@ enum ClipSound {
         }
     }
 
+    @MainActor
     static func shutdown() {
+        let wasActive = watcherActive.withLock { active -> Bool in
+            defer { active = false }
+            return active
+        }
+        if wasActive, let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
         ClipSoundEngine.shared.shutdown()
     }
 
@@ -203,19 +213,20 @@ enum ClipSound {
             return started
         }
         guard !alreadyStarted else { return }
+        watcherActive.withLock { $0 = true }
         preload()
-        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
+        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { event in
             guard isCopyEnabled, event.modifierFlags.contains(.command) else { return }
-            if event.type == .flagsChanged {
-                preload()
-                return
-            }
+            guard let key = event.charactersIgnoringModifiers?.lowercased(),
+                  key == "c" || key == "x" else { return }
+            preload()
             clipboard_nudge_monitor()
         }
         let thread = Thread {
             var seen = clipboard_capture_count()
             while true {
                 let observed = clipboard_wait_for_capture(seen, 60_000)
+                guard watcherActive.withLock({ $0 }) else { return }
                 if observed > seen {
                     seen = observed
                     playCopy()

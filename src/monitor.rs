@@ -264,12 +264,11 @@ fn ingest_rgba_image(
             src,
             now,
             cleanup_threshold,
-            );
+        );
     } else if let Some(png) = raw_png {
         crate::backend::mark_pages_reusable(png.as_ptr(), png.capacity());
     }
 }
-
 
 #[allow(clippy::too_many_arguments)]
 fn ingest_decoded_png(
