@@ -198,7 +198,7 @@ class PreviewWindow: NSPanel {
         self.level = .floating
         self.isReleasedWhenClosed = false
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        self.hasShadow = true
+        self.hasShadow = false
         self.isMovableByWindowBackground = presentation == .large
     }
 
@@ -464,7 +464,7 @@ class PreviewWindow: NSPanel {
 
         let size = miniSize(for: item)
         let width = min(size.width, available)
-        let height = size.height
+        let height = item.isImage ? size.height * width / size.width : size.height
         let x = useLeft ? popupFrame.minX - miniGap - width : popupFrame.maxX + miniGap
         let y = min(max(anchorRow.midY - height / 2, visible.minY + 8),
                     visible.maxY - height - 8)
@@ -557,7 +557,7 @@ class PreviewWindow: NSPanel {
             let displayW = Self.alignedWidth(CGFloat(w) * scale)
             let displayH = CGFloat(h) * scale
             return NSSize(width: max(displayW, PreviewFooterBar.minimumWidth),
-                          height: max(displayH + chrome, 110))
+                          height: max(1, displayH) + chrome)
         }
     }
 

@@ -64,7 +64,7 @@ final class ZoomableImageNSView: NSView {
         layer?.masksToBounds = true
 
         imageView.wantsLayer = true
-        imageView.layer?.contentsGravity = .resizeAspect
+        imageView.layer?.contentsGravity = .resize
         imageView.layer?.masksToBounds = true
         imageView.layerContentsRedrawPolicy = .never
         imageView.frame = bounds

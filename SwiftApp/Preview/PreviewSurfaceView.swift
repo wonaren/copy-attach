@@ -25,7 +25,7 @@ final class SurfaceNSView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.contentsGravity = .resizeAspect
+        layer?.contentsGravity = .resize
         layer?.masksToBounds = true
     }
 

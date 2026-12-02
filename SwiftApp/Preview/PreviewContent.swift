@@ -173,7 +173,7 @@ struct PreviewContent: View {
         ZStack {
             if embedded {
                 theme.popupBackground
-            } else {
+            } else if showsZoomHint || !item.isImage {
                 theme.popupBackgroundSolid
             }
 
@@ -283,14 +283,22 @@ struct PreviewContent: View {
 
     private func largeImageStack(dbId: Int, t: CGFloat) -> some View {
         VStack(spacing: 0) {
-            largeImageBody(dbId: dbId)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.previewBackground)
-                .clipShape(PreviewBottomRoundedClip())
+            GeometryReader { geo in
+                let size = geo.size
+                let aspect = CGFloat(max(1, imagePixelSize.w)) / CGFloat(max(1, imagePixelSize.h))
+                let width = min(size.width, ceil(size.height * aspect))
+                largeImageBody(dbId: dbId)
+                    .frame(width: width, height: min(size.height, ceil(width / aspect)))
+                    .background(theme.previewBackground)
+                    .clipShape(PreviewBottomRoundedClip())
+                    .background(theme.popupBackgroundSolid)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
             Divider()
                 .opacity((colorScheme == .dark ? 0.12 : 0.08) * t)
                 .frame(height: t)
+                .background(theme.popupBackgroundSolid)
 
             PreviewFooterBar(
                 item: item,
@@ -300,6 +308,7 @@ struct PreviewContent: View {
                 collapsing: t < 1
             )
             .frame(height: PreviewFooterBar.height * t)
+            .background(theme.popupBackgroundSolid)
             .opacity(t)
         }
     }
@@ -315,7 +324,6 @@ struct PreviewContent: View {
                 Image(nsImage: img)
                     .resizable()
                     .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .onTapGesture { onTapWhenUnzoomed?() }
@@ -331,10 +339,7 @@ struct PreviewContent: View {
     }
 
     private func largeImageBody(dbId: Int) -> some View {
-        let aspect = imagePixelSize.h > 0
-            ? CGFloat(imagePixelSize.w) / CGFloat(imagePixelSize.h)
-            : 1
-        return Group {
+        Group {
             if let decoded {
                 ZoomableImageView(decoded: decoded, dbId: dbId, onTapWhenUnzoomed: onTapWhenUnzoomed)
             } else if hasFailed {
@@ -346,7 +351,6 @@ struct PreviewContent: View {
                 imageLoadingPlaceholder
             }
         }
-        .aspectRatio(aspect, contentMode: .fit)
     }
 
     private var imageLoadingPlaceholder: some View {
