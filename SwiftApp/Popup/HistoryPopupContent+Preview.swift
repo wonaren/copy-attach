@@ -33,6 +33,37 @@ extension HistoryPopupContent {
         openPreview(item: target)
     }
 
+    func pinSelectedImage() -> Bool {
+        let itemIndex = selectedIndex - 1
+        guard itemIndex >= 0, itemIndex < displayItems.count else { return false }
+        return pinImage(displayItems[itemIndex])
+    }
+
+    @discardableResult
+    func pinImage(_ item: ClipboardItem) -> Bool {
+        guard case .image(_, let dbId, let width, let height, _, _, _, _, _) = item else { return false }
+        closePreview()
+        guard dbId != 0 else {
+            showToast("图片仍在编码，请稍后再试", icon: "photo")
+            return true
+        }
+        let screen = popupWindow?.screen ?? NSScreen.main
+        let budget = ImageDecode.previewBudget(width: width, height: height,
+                                               screenSize: screen?.frame.size ?? CGSize(width: 1440, height: 900),
+                                               scale: screen?.backingScaleFactor ?? 2)
+        let center = popupWindow.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? NSEvent.mouseLocation
+        Task { @MainActor in
+            guard let decoded = await ImageDecode.previewImageAsync(dbId: dbId, sourceWidth: width,
+                                                                    sourceHeight: height, maxPixel: budget) else {
+                showToast("图片加载失败，请重试", icon: "exclamationmark.triangle.fill")
+                return
+            }
+            PinWindow.pin(image: decoded, item: item, center: center)
+            if let popup = popupWindow { popup.closeWithAnimation() } else { onClose() }
+        }
+        return true
+    }
+
     func openPreview(item: ClipboardItem) {
         let perfPreview = PerfSpan.start("swift", "preview.open")
         guard let popup = popupWindow, popup.isOpenOrOpening, !isDismissing else { return }

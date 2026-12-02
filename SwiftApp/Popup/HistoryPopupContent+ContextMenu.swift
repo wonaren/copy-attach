@@ -41,6 +41,11 @@ extension HistoryPopupContent {
                 self.openPreview(item: target)
             }
         }
+        if item.isImage {
+            addContextMenuItem(to: menu, title: "钉在屏幕上", symbol: "pin") {
+                self.pinImage(item)
+            }
+        }
         menu.addItem(.separator())
         addContextMenuItem(to: menu,
                            title: item.isImage ? "复制图片" : "复制内容",

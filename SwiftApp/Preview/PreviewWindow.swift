@@ -39,7 +39,7 @@ struct PreviewBottomRoundedClip: Shape {
     }
 }
 
-final class SquircleMaskView: NSView {
+class SquircleMaskView: NSView {
     private let maskLayer = CAShapeLayer()
 
     override init(frame: NSRect) {

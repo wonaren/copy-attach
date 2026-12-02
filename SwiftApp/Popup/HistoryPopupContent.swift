@@ -144,6 +144,7 @@ struct HistoryPopupContent: View {
     @Namespace private var selectionNamespace
 
     @State var isDismissing: Bool = false
+    @State var lastSpaceAt: TimeInterval = 0
 
     @State var toastMessage: String? = nil
     @State var toastIcon: String = "checkmark.circle.fill"
@@ -448,6 +449,10 @@ struct HistoryPopupContent: View {
             guard !isDismissing, editingItemId == nil else { return .ignored }
             guard !isRightCommandPressed else { return .handled }
             if selectedIndex == 0 { return .ignored }
+            let now = ProcessInfo.processInfo.systemUptime
+            let isDouble = now - lastSpaceAt < 0.3
+            lastSpaceAt = isDouble ? 0 : now
+            if isDouble, pinSelectedImage() { return .handled }
             togglePreview()
             return .handled
         }

@@ -110,7 +110,7 @@ enum ClipboardDragProvider {
         return result
     }
 
-    private static func temporaryImageURL(entryId: Int) throws -> URL {
+    static func temporaryImageURL(entryId: Int) throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("CopyAttach", isDirectory: true)
             .appendingPathComponent("Drag", isDirectory: true)
