@@ -144,7 +144,6 @@ struct HistoryPopupContent: View {
     @Namespace private var selectionNamespace
 
     @State var isDismissing: Bool = false
-    @State var lastSpaceAt: TimeInterval = 0
 
     @State var toastMessage: String? = nil
     @State var toastIcon: String = "checkmark.circle.fill"
@@ -449,10 +448,6 @@ struct HistoryPopupContent: View {
             guard !isDismissing, editingItemId == nil else { return .ignored }
             guard !isRightCommandPressed else { return .handled }
             if selectedIndex == 0 { return .ignored }
-            let now = ProcessInfo.processInfo.systemUptime
-            let isDouble = now - lastSpaceAt < 0.3
-            lastSpaceAt = isDouble ? 0 : now
-            if isDouble, pinSelectedImage() { return .handled }
             togglePreview()
             return .handled
         }
@@ -687,6 +682,12 @@ struct HistoryPopupContent: View {
                     startInlineEditing(for: displayItems[itemIdx])
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: pinKeyNotification)) { _ in
+            guard !isDismissing, editingItemId == nil else { return }
+            if pinPreviewedImage() { return }
+            guard selectedIndex > 0 else { return }
+            _ = pinSelectedImage()
         }
         .onReceive(NotificationCenter.default.publisher(for: favoriteToggleNotification)) { _ in
             let anchorId = selectedItemId
@@ -1318,6 +1319,7 @@ struct HistoryPopupContent: View {
                 shortcutHint(key: "⌘1~9", label: "快速选择")
                 shortcutHint(key: "⌘Z", label: "撤销")
             } else {
+                shortcutHint(key: "⌘P", label: "钉图")
                 shortcutHint(key: "⌥P", label: "收藏/取消")
                 shortcutHint(key: "Space", label: "预览")
                 shortcutHint(key: "⌃⌫", label: "删除")

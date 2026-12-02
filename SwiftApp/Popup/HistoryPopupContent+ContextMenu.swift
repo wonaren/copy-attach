@@ -42,7 +42,7 @@ extension HistoryPopupContent {
             }
         }
         if item.isImage {
-            addContextMenuItem(to: menu, title: "钉在屏幕上", symbol: "pin") {
+            addContextMenuItem(to: menu, title: "钉在屏幕上  ⌘P", symbol: "pin") {
                 self.pinImage(item)
             }
         }

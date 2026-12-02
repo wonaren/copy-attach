@@ -26,10 +26,15 @@ struct PreviewFooterBar: View {
         horizontalPadding * 2 + iconSide + columnSpacing + spacerMinimum + actionButtonWidth * 2 + 6
     }
 
+    static var imageMinimumWidth: CGFloat {
+        minimumWidth + actionButtonWidth + 6
+    }
+
     let item: ClipboardItem
     let details: Details
     let onPaste: ((Int) -> Void)?
     let onClose: (() -> Void)?
+    let onPin: (() -> Void)?
     let collapsing: Bool
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
@@ -38,11 +43,13 @@ struct PreviewFooterBar: View {
          details: Details,
          onPaste: ((Int) -> Void)? = nil,
          onClose: (() -> Void)? = nil,
+         onPin: (() -> Void)? = nil,
          collapsing: Bool = false) {
         self.item = item
         self.details = details
         self.onPaste = onPaste
         self.onClose = onClose
+        self.onPin = onPin
         self.collapsing = collapsing
     }
 
@@ -108,8 +115,13 @@ struct PreviewFooterBar: View {
                     .fixedSize()
             }
 
-            if onPaste != nil || onClose != nil {
+            if onPaste != nil || onClose != nil || onPin != nil {
                 HStack(spacing: 6) {
+                    if let onPin, item.isImage {
+                        PreviewActionButton(title: "钉住",
+                                            icon: "pin",
+                                            action: onPin)
+                    }
                     if let onPaste {
                         PreviewActionButton(title: "粘贴",
                                             icon: "arrow.down.to.line",

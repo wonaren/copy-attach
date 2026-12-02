@@ -42,6 +42,11 @@ extension HistoryPopupContent {
     @discardableResult
     func pinImage(_ item: ClipboardItem) -> Bool {
         guard case .image(_, let dbId, let width, let height, _, _, _, _, _) = item else { return false }
+        if PinWindow.focus(entryId: item.id) {
+            closePreview()
+            if let popup = popupWindow { popup.closeWithAnimation() } else { onClose() }
+            return true
+        }
         closePreview()
         guard dbId != 0 else {
             showToast("图片仍在编码，请稍后再试", icon: "photo")
@@ -52,6 +57,7 @@ extension HistoryPopupContent {
                                                screenSize: screen?.frame.size ?? CGSize(width: 1440, height: 900),
                                                scale: screen?.backingScaleFactor ?? 2)
         let center = popupWindow.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? NSEvent.mouseLocation
+        let session = popupWindow?.closeSessionGeneration
         Task { @MainActor in
             guard let decoded = await ImageDecode.previewImageAsync(dbId: dbId, sourceWidth: width,
                                                                     sourceHeight: height, maxPixel: budget) else {
@@ -59,9 +65,17 @@ extension HistoryPopupContent {
                 return
             }
             PinWindow.pin(image: decoded, item: item, center: center)
-            if let popup = popupWindow { popup.closeWithAnimation() } else { onClose() }
+            guard let popup = popupWindow else { return onClose() }
+            guard popup.closeSessionGeneration == session else { return }
+            popup.closeWithAnimation()
         }
         return true
+    }
+
+    func pinPreviewedImage() -> Bool {
+        guard showPreview, let preview = popupWindow?.previewPanel,
+              let item = displayItems.first(where: { $0.id == preview.itemId }) else { return false }
+        return pinImage(item)
     }
 
     func openPreview(item: ClipboardItem) {
@@ -83,6 +97,7 @@ extension HistoryPopupContent {
             centerAt: popupCenter,
             onPaste: { self.pasteItem(id: $0) },
             onClose: { self.closePreview() },
+            onPin: previewItem.isImage ? { self.pinImage(previewItem) } : nil,
             onDismiss: { self.closePreview() }
         )
         popup.previewPanel = preview

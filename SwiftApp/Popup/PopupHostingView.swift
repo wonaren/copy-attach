@@ -19,6 +19,7 @@ let popupSwipeNotification = Notification.Name("PopupSwipe")
 let popupWillDismissNotification = Notification.Name("PopupWillDismiss")
 let popupCancelDismissNotification = Notification.Name("PopupCancelDismiss")
 let queueToggleNotification = Notification.Name("PopupQueueTogglePressed")
+let pinKeyNotification = Notification.Name("PopupPinKeyPressed")
 let popupDidScrollNotification = Notification.Name("PopupDidScroll")
 
 struct PopupContextMenuRequest {
@@ -304,6 +305,14 @@ class PopupHostingView: NSHostingView<AnyView> {
                 )
                 return true
             }
+        }
+        if event.keyCode == 35 && event.modifierFlags.contains(.command) &&
+            !event.modifierFlags.contains(.option) &&
+            !event.modifierFlags.contains(.control) &&
+            !event.modifierFlags.contains(.shift) {
+            if event.isARepeat { return true }
+            NotificationCenter.default.post(name: pinKeyNotification, object: nil)
+            return true
         }
         if let textView = window?.firstResponder as? NSTextView, textView.isEditable {
             return super.performKeyEquivalent(with: event)

@@ -7,13 +7,19 @@ final class PinWindow: NSPanel {
     private enum Mode { case floating, docked, peeked }
 
     private static var open: Set<PinWindow> = []
+    private static var byEntry: [Int: PinWindow] = [:]
     private static let peekLinger: CGFloat = 40
     private static let growRamp: CGFloat = 180
     private static let undockDistance: CGFloat = 28
     private static let slideCurve = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
+    private static let minShortSide: CGFloat = 120
 
     @discardableResult
     static func pin(image: DecodedImage, item: ClipboardItem, center: NSPoint) -> PinWindow {
+        if let existing = byEntry[item.id] {
+            existing.bringToFront()
+            return existing
+        }
         let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
         let scale = screen?.backingScaleFactor ?? 2
         var size: NSSize
@@ -23,20 +29,36 @@ final class PinWindow: NSPanel {
             size = image.image?.size ?? NSSize(width: 200, height: 200)
         }
         if let visible = screen?.visibleFrame {
-            let fit = min(1, visible.width * 0.6 / size.width, visible.height * 0.6 / size.height)
+            let box = NSSize(width: visible.width * 0.4, height: visible.height * 0.4)
+            var fit = min(1, box.width / size.width, box.height / size.height)
+            let shortSide = min(size.width, size.height) * fit
+            if shortSide < minShortSide {
+                let room = min(visible.width / size.width, visible.height / size.height)
+                fit = max(fit, min(minShortSide / min(size.width, size.height), room))
+            }
             size = NSSize(width: size.width * fit, height: size.height * fit)
         }
-        let target = NSRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
-                            width: size.width, height: size.height)
+        let target = Self.clampOnScreen(NSRect(x: center.x - size.width / 2,
+                                               y: center.y - size.height / 2,
+                                               width: size.width, height: size.height))
         let window = PinWindow(frame: target, image: image, item: item)
         window.fullSize = target.size
         window.miniSize = Self.miniSize(for: item, within: target.size)
-        window.restoreFrame = Self.clampOnScreen(target)
+        window.restoreFrame = target
         open.insert(window)
+        byEntry[item.id] = window
         window.orderFrontRegardless()
         window.appear()
         return window
     }
+
+    static func focus(entryId: Int) -> Bool {
+        guard let existing = byEntry[entryId] else { return false }
+        existing.bringToFront()
+        return true
+    }
+
+    let entryId: Int
 
     private let pinView: PinView
     private var fullSize: NSSize = .zero
@@ -48,6 +70,7 @@ final class PinWindow: NSPanel {
     private var hostScreen: NSScreen?
     private weak var dock: PinDock?
     private var peekArmed = true
+    private var dockAnchor: NSPoint = .zero
     private var hoverMonitor: Task<Void, Never>?
     private var dragAnchor: NSPoint = .zero
     private var dragScreen: NSScreen?
@@ -55,6 +78,7 @@ final class PinWindow: NSPanel {
     private var isLeavingDock = false
 
     private init(frame: NSRect, image: DecodedImage, item: ClipboardItem) {
+        entryId = item.id
         pinView = PinView(image: image, item: item)
         super.init(contentRect: frame,
                    styleMask: [.borderless, .nonactivatingPanel],
@@ -94,6 +118,7 @@ final class PinWindow: NSPanel {
     }
 
     func destroy() {
+        Self.byEntry[entryId] = nil
         let duration = ReduceMotion.duration(0.15)
         ignoresMouseEvents = true
         guard duration > 0 else {
@@ -129,6 +154,19 @@ final class PinWindow: NSPanel {
         dock = nil
         close()
         Self.open.remove(self)
+        if Self.byEntry[entryId] === self { Self.byEntry[entryId] = nil }
+    }
+
+    func bringToFront() {
+        if isDocked { expand() }
+        orderFrontRegardless()
+        guard let layer = contentView?.layer, ReduceMotion.duration(0.2) > 0 else { return }
+        let pulse = CAKeyframeAnimation(keyPath: "transform.scale")
+        pulse.values = [1.0, 0.97, 1.0]
+        pulse.keyTimes = [0, 0.5, 1]
+        pulse.duration = 0.2
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(pulse, forKey: "pinPulse")
     }
 
     func beginDrag(at point: NSPoint) {
@@ -138,6 +176,10 @@ final class PinWindow: NSPanel {
         dragAnchor = NSPoint(x: (point.x - frame.minX) / max(frame.width, 1),
                              y: (point.y - frame.minY) / max(frame.height, 1))
         dragScreen = Self.screen(containing: point)
+    }
+
+    func cancelDrag() {
+        isDragging = false
     }
 
     func drag(to point: NSPoint) {
@@ -212,7 +254,8 @@ final class PinWindow: NSPanel {
         let column = PinDock.dock(for: screen, edge: newEdge)
         dock = column
         column.insert(self, near: pointer.y)
-        peekArmed = !triggerZone.contains(pointer)
+        peekArmed = false
+        dockAnchor = pointer
         startHoverMonitor()
         animateFrame(to: column.earFrame(for: self), duration: 0.22, timing: Self.slideCurve)
     }
@@ -272,7 +315,7 @@ final class PinWindow: NSPanel {
             return
         case .docked:
             if !peekArmed {
-                if !triggerZone.contains(pointer) { peekArmed = true }
+                if hypot(pointer.x - dockAnchor.x, pointer.y - dockAnchor.y) > 6 { peekArmed = true }
                 return
             }
             guard triggerZone.contains(pointer), let dock else { return }
@@ -509,6 +552,7 @@ private final class PinView: SquircleMaskView, NSDraggingSource {
 
     override func mouseUp(with event: NSEvent) {
         guard let pin else { return }
+        if !didMove { pin.cancelDrag() }
         if event.clickCount == 2 {
             pin.destroy()
         } else if didMove, !draggingOut {
@@ -519,9 +563,9 @@ private final class PinView: SquircleMaskView, NSDraggingSource {
     }
 
     private func beginDragOut(with event: NSEvent) {
-        draggingOut = true
         guard let data = item.imageData else {
             errorLog("Pin: failed to load PNG for entry \(item.id)")
+            pin?.cancelDrag()
             return
         }
         let url: URL
@@ -530,8 +574,10 @@ private final class PinView: SquircleMaskView, NSDraggingSource {
             try data.write(to: url, options: .atomic)
         } catch {
             errorLog("Pin: failed to materialize drag image for entry \(item.id): \(error)")
+            pin?.cancelDrag()
             return
         }
+        draggingOut = true
         let board = NSPasteboardItem()
         board.setString(url.absoluteString, forType: .fileURL)
         let dragging = NSDraggingItem(pasteboardWriter: board)

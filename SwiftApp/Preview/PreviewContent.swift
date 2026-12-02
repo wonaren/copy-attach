@@ -38,6 +38,7 @@ struct PreviewContent: View {
     private let onTapWhenUnzoomed: (() -> Void)?
     private let onPaste: ((Int) -> Void)?
     private let onClose: (() -> Void)?
+    private let onPin: (() -> Void)?
     private let onImageLoaded: ((DecodedImage) -> Void)?
     private let showsZoomHint: Bool
     private let hoverState: PreviewHoverState?
@@ -59,6 +60,7 @@ struct PreviewContent: View {
          onTapWhenUnzoomed: (() -> Void)? = nil,
          onPaste: ((Int) -> Void)? = nil,
          onClose: (() -> Void)? = nil,
+         onPin: (() -> Void)? = nil,
          onImageLoaded: ((DecodedImage) -> Void)? = nil,
          showsZoomHint: Bool = false,
          hoverState: PreviewHoverState? = nil,
@@ -72,6 +74,7 @@ struct PreviewContent: View {
                   onTapWhenUnzoomed: onTapWhenUnzoomed,
                   onPaste: onPaste,
                   onClose: onClose,
+                  onPin: onPin,
                   onImageLoaded: onImageLoaded,
                   showsZoomHint: showsZoomHint,
                   hoverState: hoverState,
@@ -94,6 +97,7 @@ struct PreviewContent: View {
                   onTapWhenUnzoomed: onTapWhenUnzoomed,
                   onPaste: nil,
                   onClose: nil,
+                  onPin: nil,
                   onImageLoaded: onImageLoaded,
                   showsZoomHint: showsZoomHint,
                   hoverState: hoverState,
@@ -109,6 +113,7 @@ struct PreviewContent: View {
                  onTapWhenUnzoomed: (() -> Void)?,
                  onPaste: ((Int) -> Void)?,
                  onClose: (() -> Void)?,
+                 onPin: (() -> Void)?,
                  onImageLoaded: ((DecodedImage) -> Void)?,
                  showsZoomHint: Bool,
                  hoverState: PreviewHoverState?,
@@ -122,6 +127,7 @@ struct PreviewContent: View {
         self.onTapWhenUnzoomed = onTapWhenUnzoomed
         self.onPaste = onPaste
         self.onClose = onClose
+        self.onPin = onPin
         self.onImageLoaded = onImageLoaded
         self.showsZoomHint = showsZoomHint
         self.hoverState = hoverState
@@ -305,6 +311,7 @@ struct PreviewContent: View {
                 details: .image(width: imagePixelSize.w, height: imagePixelSize.h),
                 onPaste: onPaste,
                 onClose: onClose,
+                onPin: onPin,
                 collapsing: t < 1
             )
             .frame(height: PreviewFooterBar.height * t)

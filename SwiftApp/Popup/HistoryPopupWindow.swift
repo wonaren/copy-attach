@@ -75,7 +75,7 @@ class HistoryPopupWindow: NSPanel {
 
     private static var fadeOutDuration: TimeInterval { ReduceMotion.duration(0.1) }
 
-    private var closeSessionGeneration: UInt64 = 0
+    private(set) var closeSessionGeneration: UInt64 = 0
 
     func toggle() {
         if lifecycleState != .closed && !isVisible {

@@ -129,6 +129,7 @@ class PreviewWindow: NSPanel {
     var onHoverChange: ((Bool) -> Void)?
     var onPaste: ((Int) -> Void)?
     var onClose: (() -> Void)?
+    var onPin: (() -> Void)?
 
     private struct TextHeightCacheKey: Hashable {
         let entryId: Int
@@ -151,6 +152,7 @@ class PreviewWindow: NSPanel {
          centerAt screenCenter: NSPoint,
          onPaste: ((Int) -> Void)? = nil,
          onClose: (() -> Void)? = nil,
+         onPin: (() -> Void)? = nil,
          onDismiss: (() -> Void)? = nil) {
         let targetScreen = NSScreen.screens.first(where: { NSPointInRect(screenCenter, $0.frame) }) ?? NSScreen.main
         let screenFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -158,6 +160,7 @@ class PreviewWindow: NSPanel {
 
         self.onPaste = onPaste
         self.onClose = onClose
+        self.onPin = onPin
         self.onDismiss = onDismiss
         self.presentation = .large
         self.currentItem = item
@@ -276,6 +279,7 @@ class PreviewWindow: NSPanel {
                 onTapWhenUnzoomed: dismiss,
                 onPaste: onPaste,
                 onClose: onClose ?? dismiss,
+                onPin: onPin,
                 dismissState: dismissState,
                 expandStartHeight: expandStartHeight,
                 expandEndHeight: expandEndHeight
@@ -548,7 +552,7 @@ class PreviewWindow: NSPanel {
 
         case .image(_, _, let w, let h, _, _, _, _, _):
             guard w > 0, h > 0 else {
-                return NSSize(width: PreviewFooterBar.minimumWidth, height: 160)
+                return NSSize(width: PreviewFooterBar.imageMinimumWidth, height: 160)
             }
             let chrome: CGFloat = 1 + PreviewFooterBar.height
             let maxContentW = maxW
@@ -556,7 +560,7 @@ class PreviewWindow: NSPanel {
             let scale = min(1, maxContentW / CGFloat(w), maxContentH / CGFloat(h))
             let displayW = Self.alignedWidth(CGFloat(w) * scale)
             let displayH = CGFloat(h) * scale
-            return NSSize(width: max(displayW, PreviewFooterBar.minimumWidth),
+            return NSSize(width: max(displayW, PreviewFooterBar.imageMinimumWidth),
                           height: max(1, displayH) + chrome)
         }
     }
