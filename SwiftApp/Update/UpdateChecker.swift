@@ -234,26 +234,11 @@ enum UpdateChecker {
         let xml = XMLParser(data: data)
         xml.delegate = parser
         xml.parse()
-        guard let html = parser.notes, let text = await plainText(fromHTML: html) else {
+        guard let html = parser.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !html.isEmpty else {
             debugLog("[update] release notes for v\(version) not found in feed")
             return nil
         }
-        return text
-    }
-
-    @MainActor
-    private static func plainText(fromHTML html: String) -> String? {
-        guard let data = html.data(using: .utf8),
-              let attributed = try? NSAttributedString(
-                data: data,
-                options: [
-                    .documentType: NSAttributedString.DocumentType.html,
-                    .characterEncoding: String.Encoding.utf8.rawValue,
-                ],
-                documentAttributes: nil
-              ) else { return nil }
-        let text = attributed.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
+        return html
     }
 
     private final class ReleaseFeedParser: NSObject, XMLParserDelegate {

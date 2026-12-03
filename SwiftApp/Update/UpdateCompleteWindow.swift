@@ -1,11 +1,202 @@
 import AppKit
 import SwiftUI
 
+struct UpdateNotes {
+    struct Item {
+        var title: String?
+        var body: String
+        var linkText: String?
+        var linkURL: String?
+    }
+    struct Section {
+        var title: String
+        var items: [Item] = []
+        var paragraphs: [String] = []
+
+        var isLinkOnly: Bool {
+            !items.isEmpty && paragraphs.isEmpty && items.allSatisfy { $0.linkURL != nil && $0.title == nil }
+        }
+    }
+    var sections: [Section] = []
+    var date: String?
+    var plain: String?
+}
+
+enum UpdateNotesParser {
+    static func parse(_ raw: String) -> UpdateNotes {
+        if raw.contains("<") { return parseHTML(raw) }
+        return parsePlainText(raw)
+    }
+
+    private static func decodeEntities(_ s: String) -> String {
+        var out = s
+        let table: [(String, String)] = [
+            ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""),
+            ("&#39;", "'"), ("&apos;", "'"), ("&nbsp;", " "),
+        ]
+        for (k, v) in table { out = out.replacingOccurrences(of: k, with: v) }
+        if let re = try? NSRegularExpression(pattern: "&#(\\d+);") {
+            let ns = out as NSString
+            for m in re.matches(in: out, range: NSRange(location: 0, length: ns.length)).reversed() {
+                if let cp = UInt32(ns.substring(with: m.range(at: 1))), let scalar = Unicode.Scalar(cp) {
+                    out = (out as NSString).replacingCharacters(in: m.range, with: String(scalar))
+                }
+            }
+        }
+        return out
+    }
+
+    private static func inlineHTMLToMarkdown(_ s: String) -> String {
+        var out = s
+        func substitute(_ pattern: String, _ template: String) {
+            guard let re = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return }
+            let ns = out as NSString
+            for m in re.matches(in: out, range: NSRange(location: 0, length: ns.length)).reversed() {
+                var rep = template
+                for g in stride(from: re.numberOfCaptureGroups, through: 1, by: -1) {
+                    rep = rep.replacingOccurrences(of: "$\(g)", with: ns.substring(with: m.range(at: g)))
+                }
+                out = (out as NSString).replacingCharacters(in: m.range, with: rep)
+            }
+        }
+        substitute("<a\\s[^>]*href=\"([^\"]*)\"[^>]*>(.*?)</a>", "[$2]($1)")
+        substitute("<strong>(.*?)</strong>", "**$1**")
+        substitute("<b>(.*?)</b>", "**$1**")
+        substitute("<em>(.*?)</em>", "*$1*")
+        substitute("<code>(.*?)</code>", "`$1`")
+        if let re = try? NSRegularExpression(pattern: "</?[a-zA-Z][^>]*>") {
+            out = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "")
+        }
+        out = decodeEntities(out)
+        out = out.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return out.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func splitItem(_ markdown: String) -> UpdateNotes.Item {
+        var linkText: String?
+        var linkURL: String?
+        let body = markdown
+        if let re = try? NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\(([^)]+)\\)"),
+           let m = re.firstMatch(in: markdown, range: NSRange(markdown.startIndex..., in: markdown)) {
+            let ns = markdown as NSString
+            linkText = ns.substring(with: m.range(at: 1))
+            linkURL = ns.substring(with: m.range(at: 2))
+        }
+        if body.hasPrefix("**"), let closeRange = body.range(of: "**", range: body.index(body.startIndex, offsetBy: 2)..<body.endIndex) {
+            let title = String(body[body.index(body.startIndex, offsetBy: 2)..<closeRange.lowerBound])
+            var rest = String(body[closeRange.upperBound...])
+            rest = rest.trimmingCharacters(in: .whitespaces)
+            if rest.hasPrefix("：") || rest.hasPrefix(":") {
+                rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces)
+            }
+            return UpdateNotes.Item(title: title, body: rest, linkText: linkText, linkURL: linkURL)
+        }
+        if let idx = body.firstIndex(of: "：") ?? body.firstIndex(of: ":") {
+            let title = String(body[body.startIndex..<idx]).trimmingCharacters(in: .whitespaces)
+            let rest = String(body[body.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
+            if !title.isEmpty && title.count <= 30 && !rest.isEmpty && linkText == nil {
+                return UpdateNotes.Item(title: title, body: rest, linkText: linkText, linkURL: linkURL)
+            }
+        }
+        return UpdateNotes.Item(title: nil, body: body, linkText: linkText, linkURL: linkURL)
+    }
+
+    static func parseHTML(_ html: String) -> UpdateNotes {
+        var notes = UpdateNotes()
+        if let re = try? NSRegularExpression(pattern: "<h2[^>]*>(.*?)</h2>", options: [.dotMatchesLineSeparators]),
+           let m = re.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)) {
+            let h2 = decodeEntities((html as NSString).substring(with: m.range(at: 1)))
+            if let dre = try? NSRegularExpression(pattern: "(\\d{4})-(\\d{2})-(\\d{2})"),
+               let dm = dre.firstMatch(in: h2, range: NSRange(h2.startIndex..., in: h2)) {
+                let ns = h2 as NSString
+                let y = ns.substring(with: dm.range(at: 1))
+                let mo = ns.substring(with: dm.range(at: 2))
+                let d = ns.substring(with: dm.range(at: 3))
+                notes.date = "\(y) 年 \(Int(mo) ?? 0) 月 \(Int(d) ?? 0) 日"
+            }
+        }
+        guard let re = try? NSRegularExpression(
+            pattern: "<h3[^>]*>(.*?)</h3>|<li[^>]*>(.*?)</li>|<p[^>]*>(.*?)</p>",
+            options: [.dotMatchesLineSeparators]
+        ) else {
+            notes.plain = html
+            return notes
+        }
+        let ns = html as NSString
+        for m in re.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            if m.range(at: 1).location != NSNotFound {
+                let title = inlineHTMLToMarkdown(ns.substring(with: m.range(at: 1)))
+                guard !title.isEmpty else { continue }
+                notes.sections.append(UpdateNotes.Section(title: title))
+            } else if m.range(at: 2).location != NSNotFound {
+                let md = inlineHTMLToMarkdown(ns.substring(with: m.range(at: 2)))
+                guard !md.isEmpty else { continue }
+                if notes.sections.isEmpty { notes.sections.append(UpdateNotes.Section(title: "")) }
+                notes.sections[notes.sections.count - 1].items.append(splitItem(md))
+            } else if m.range(at: 3).location != NSNotFound {
+                let md = inlineHTMLToMarkdown(ns.substring(with: m.range(at: 3)))
+                guard !md.isEmpty else { continue }
+                if notes.sections.isEmpty { notes.sections.append(UpdateNotes.Section(title: "")) }
+                notes.sections[notes.sections.count - 1].paragraphs.append(md)
+            }
+        }
+        if notes.sections.isEmpty { notes.plain = html }
+        return notes
+    }
+
+    static func parsePlainText(_ text: String) -> UpdateNotes {
+        var notes = UpdateNotes()
+        struct L {
+            var text: String
+            var isBullet: Bool
+        }
+        var ls: [L] = []
+        var isFirst = true
+        for rawLine in text.components(separatedBy: "\n") {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            if isFirst {
+                isFirst = false
+                if line.hasPrefix("["), let re = try? NSRegularExpression(pattern: "(\\d{4})-(\\d{2})-(\\d{2})"),
+                   let dm = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) {
+                    let ns = line as NSString
+                    let y = ns.substring(with: dm.range(at: 1))
+                    let mo = ns.substring(with: dm.range(at: 2))
+                    let d = ns.substring(with: dm.range(at: 3))
+                    notes.date = "\(y) 年 \(Int(mo) ?? 0) 月 \(Int(d) ?? 0) 日"
+                    continue
+                }
+            }
+            var t = line
+            var isBullet = false
+            if t.hasPrefix("•") || t.hasPrefix("-") || t.hasPrefix("*") {
+                isBullet = true
+                t = String(t.dropFirst()).trimmingCharacters(in: .whitespaces)
+            }
+            ls.append(L(text: t, isBullet: isBullet))
+        }
+        for (i, l) in ls.enumerated() {
+            if l.isBullet {
+                if notes.sections.isEmpty { notes.sections.append(.init(title: "")) }
+                notes.sections[notes.sections.count - 1].items.append(splitItem(l.text))
+            } else {
+                let nextIsBullet = i + 1 < ls.count && ls[i + 1].isBullet
+                if nextIsBullet && l.text.count <= 30 {
+                    notes.sections.append(.init(title: l.text))
+                } else {
+                    if notes.sections.isEmpty { notes.sections.append(.init(title: "")) }
+                    notes.sections[notes.sections.count - 1].paragraphs.append(l.text)
+                }
+            }
+        }
+        if notes.sections.isEmpty { notes.plain = text }
+        return notes
+    }
+}
+
 @MainActor
 final class UpdateCompleteWindow: NSPanel {
     static let shared = UpdateCompleteWindow()
-
-    static let width: CGFloat = 380
 
     private var hostingView: NSHostingView<AnyView>?
 
@@ -14,7 +205,7 @@ final class UpdateCompleteWindow: NSPanel {
 
     private init() {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 200),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 200),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -28,24 +219,45 @@ final class UpdateCompleteWindow: NSPanel {
         animationBehavior = .none
     }
 
-    func show(version: String, notes: String?) {
-        let content = AnyView(
-            UpdateCompleteView(version: version, notes: notes) { [weak self] in
+    private func makeContent(version: String, notes: String?, width: CGFloat?, scrollable: Bool) -> AnyView {
+        AnyView(
+            UpdateCompleteView(version: version, notes: notes, width: width, scrollable: scrollable) { [weak self] in
                 self?.dismiss()
             }
             .withAppTheme()
         )
+    }
+
+    func show(version: String, notes: String?) {
+        let host: NSHostingView<AnyView>
         if let hostingView {
-            hostingView.rootView = content
+            host = hostingView
         } else {
-            let host = NSHostingView(rootView: content)
-            contentView = host
-            hostingView = host
+            let newHost = NSHostingView(rootView: makeContent(version: version, notes: notes, width: nil, scrollable: false))
+            contentView = newHost
+            hostingView = newHost
+            host = newHost
         }
 
-        hostingView?.layoutSubtreeIfNeeded()
-        let fitting = hostingView?.fittingSize ?? NSSize(width: Self.width, height: 200)
-        let size = NSSize(width: Self.width, height: max(fitting.height, 120))
+        host.rootView = makeContent(version: version, notes: notes, width: nil, scrollable: false)
+        host.layoutSubtreeIfNeeded()
+        let natural = host.fittingSize
+        let width = min(max(natural.width, 380), 560)
+
+        host.rootView = makeContent(version: version, notes: notes, width: width, scrollable: false)
+        setContentSize(NSSize(width: width, height: 200))
+        host.layoutSubtreeIfNeeded()
+        var height = host.fittingSize.height
+
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        let cap = (screen?.visibleFrame.height ?? 900) - 100
+        if height > cap {
+            height = cap
+            host.rootView = makeContent(version: version, notes: notes, width: width, scrollable: true)
+        }
+
+        let size = NSSize(width: width, height: max(height, 140))
         setContentSize(size)
         centerOnScreen(size: size)
 
@@ -58,6 +270,11 @@ final class UpdateCompleteWindow: NSPanel {
             ctx.duration = fadeIn
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().alphaValue = 1
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + fadeIn + 0.1) { [weak self] in
+            guard let self, self.alphaValue < 0.5 else { return }
+            debugLog("[update] fade-in dropped; snapping window visible")
+            self.alphaValue = 1
         }
     }
 
@@ -92,7 +309,7 @@ final class UpdateCompleteWindow: NSPanel {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {
+        if event.keyCode == 53 || event.keyCode == 36 {
             dismiss()
             return
         }
@@ -103,62 +320,174 @@ final class UpdateCompleteWindow: NSPanel {
 private struct UpdateCompleteView: View {
     let version: String
     let notes: String?
+    var width: CGFloat? = nil
+    var scrollable: Bool = false
     let onClose: () -> Void
 
     @Environment(\.appTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var parsed: UpdateNotes? {
+        guard let notes, !notes.isEmpty else { return nil }
+        return UpdateNotesParser.parse(notes)
+    }
+
+    private var solidBackground: Color {
+        colorScheme == .dark
+            ? Color(nsColor: NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.12, alpha: 1))
+            : Color(nsColor: NSColor(calibratedRed: 0.96, green: 0.96, blue: 0.97, alpha: 1))
+    }
+
+    private func notesContent(_ notes: UpdateNotes) -> some View {
+        VStack(alignment: .leading, spacing: 26) {
+            ForEach(Array(visibleSections(notes).enumerated()), id: \.offset) { _, section in
+                sectionView(section)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 4)
+        .padding(.bottom, 20)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(theme.updateActionBackground)
-                Text("已更新到 v\(version)")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(theme.popupPrimaryText)
-                Spacer(minLength: 8)
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(theme.popupMutedText)
-                        .frame(width: 18, height: 18)
-                        .background(Circle().fill(theme.popupRowHover))
+            header
+            if let parsed, parsed.plain == nil, !visibleSections(parsed).isEmpty {
+                if scrollable {
+                    ScrollView {
+                        notesContent(parsed)
+                    }
+                } else {
+                    notesContent(parsed)
                 }
-                .buttonStyle(AppleTactileButtonStyle(scale: 0.9))
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-
-            if let notes, !notes.isEmpty {
-                Divider()
-                    .overlay(theme.popupRowBorder)
-                ScrollView {
-                    Text(notes)
-                        .font(.system(size: 11.5))
-                        .foregroundColor(theme.popupSecondaryText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                }
-                .frame(maxHeight: 220)
+                footerBar
             } else {
-                Text("更新日志暂不可用。")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(theme.popupMutedText)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 14)
+                Text(parsed?.plain ?? "更新日志暂不可用。")
+                    .font(.system(size: 13))
+                    .foregroundColor(theme.popupSecondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                footerBar
             }
         }
-        .frame(width: UpdateCompleteWindow.width)
+        .frame(width: width)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(theme.popupBackgroundSolid)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(solidBackground)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(theme.popupRowBorder, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(theme.popupRowBorder.opacity(0.6), lineWidth: 0.5)
                 )
         )
+    }
+
+    private func visibleSections(_ notes: UpdateNotes) -> [UpdateNotes.Section] {
+        notes.sections.filter { !$0.isLinkOnly }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 14) {
+            if let icon = NSImage(named: NSImage.applicationIconName) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 52, height: 52)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("已更新到 v\(version)")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(theme.popupPrimaryText)
+                if let date = parsed?.date {
+                    Text(date)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(theme.popupDimText)
+                }
+            }
+            Spacer(minLength: 8)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(theme.popupMutedText)
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(theme.popupRowHover))
+            }
+            .buttonStyle(AppleTactileButtonStyle(scale: 0.9))
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 18)
+    }
+
+    private func sectionView(_ section: UpdateNotes.Section) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !section.title.isEmpty {
+                Text(section.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(theme.popupDimText)
+            }
+            ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
+                itemView(item)
+            }
+            ForEach(Array(section.paragraphs.enumerated()), id: \.offset) { _, paragraph in
+                Text(paragraph)
+                    .font(.system(size: 13))
+                    .foregroundColor(theme.popupSecondaryText)
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private func itemView(_ item: UpdateNotes.Item) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Circle()
+                .fill(theme.popupDimText)
+                .frame(width: 4, height: 4)
+                .padding(.leading, 2)
+                .offset(y: -1)
+            VStack(alignment: .leading, spacing: 1) {
+                if let title = item.title {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(theme.popupPrimaryText)
+                    + Text("　" + item.body)
+                        .font(.system(size: 13))
+                        .foregroundColor(theme.popupSecondaryText)
+                } else {
+                    Text(linkified(item.body, item: item))
+                        .font(.system(size: 13))
+                        .foregroundColor(theme.popupSecondaryText)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .lineSpacing(3)
+        }
+    }
+
+    private func linkified(_ text: String, item _: UpdateNotes.Item) -> AttributedString {
+        (try? AttributedString(markdown: text)) ?? AttributedString(text)
+    }
+
+    private var footerBar: some View {
+        HStack {
+            Spacer()
+            Button(action: onClose) {
+                Text("完成")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(theme.updateActionText)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule().fill(theme.updateActionBackground)
+                    )
+            }
+            .buttonStyle(AppleTactileButtonStyle(scale: 0.96))
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 16)
+        .padding(.top, 6)
     }
 }
