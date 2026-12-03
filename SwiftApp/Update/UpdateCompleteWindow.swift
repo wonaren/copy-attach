@@ -59,8 +59,10 @@ private struct UpdateVideoPlayer: View {
     var body: some View {
         ZStack {
             PlayerRepresentable(url: url) {
-                withAnimation(ReduceMotion.duration(0.2) > 0 ? .easeOut(duration: 0.2) : nil) {
-                    ready = true
+                Task { @MainActor in
+                    withAnimation(ReduceMotion.duration(0.2) > 0 ? .easeOut(duration: 0.2) : nil) {
+                        ready = true
+                    }
                 }
             }
             if !ready, let poster {
@@ -397,12 +399,18 @@ final class UpdateCompleteWindow: NSPanel {
     private init() {
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 200),
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.titled, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        titlebarAppearsTransparent = true
+        titleVisibility = .hidden
+        standardWindowButton(.closeButton)?.isHidden = true
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
+        isMovableByWindowBackground = false
         isOpaque = false
-        backgroundColor = .clear
+        backgroundColor = NSColor(white: 0, alpha: 0.001)
         level = .floating
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -419,13 +427,27 @@ final class UpdateCompleteWindow: NSPanel {
         )
     }
 
+    private var containerView: NSView?
+
     func show(version: String, notes: String?) {
         let host: NSHostingView<AnyView>
-        if let hostingView {
+        if let hostingView, containerView != nil {
             host = hostingView
         } else {
             let newHost = NSHostingView(rootView: makeContent(version: version, notes: notes, width: nil, scrollable: false))
-            contentView = newHost
+            newHost.safeAreaRegions = []
+            let clip = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 200))
+            let material = NSVisualEffectView(frame: clip.bounds)
+            material.material = .popover
+            material.blendingMode = .behindWindow
+            material.state = .active
+            material.autoresizingMask = [.width, .height]
+            clip.addSubview(material)
+            newHost.frame = clip.bounds
+            newHost.autoresizingMask = [.width, .height]
+            clip.addSubview(newHost)
+            contentView = clip
+            containerView = clip
             hostingView = newHost
             host = newHost
         }
@@ -476,6 +498,7 @@ final class UpdateCompleteWindow: NSPanel {
             orderOut(nil)
             contentView = nil
             hostingView = nil
+            containerView = nil
             return
         }
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -487,6 +510,7 @@ final class UpdateCompleteWindow: NSPanel {
                 self?.orderOut(nil)
                 self?.contentView = nil
                 self?.hostingView = nil
+                self?.containerView = nil
             }
         })
     }
@@ -517,16 +541,19 @@ private struct UpdateCompleteView: View {
 
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage(HistoryPopupContent.popupBackgroundOpacityKey) private var popupBackgroundOpacity = HistoryPopupContent.popupBackgroundOpacityDefault
 
     private var parsed: UpdateNotes? {
         guard let notes, !notes.isEmpty else { return nil }
         return UpdateNotesParser.parse(notes)
     }
 
-    private var solidBackground: Color {
-        colorScheme == .dark
-            ? Color(nsColor: NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.12, alpha: 1))
-            : Color(nsColor: NSColor(calibratedRed: 0.96, green: 0.96, blue: 0.97, alpha: 1))
+    private var effectiveBackgroundOpacity: Double {
+        if reduceTransparency || colorSchemeContrast == .increased { return 1.0 }
+        return min(max(popupBackgroundOpacity, HistoryPopupContent.popupBackgroundOpacityRange.lowerBound),
+                   HistoryPopupContent.popupBackgroundOpacityRange.upperBound)
     }
 
     private func notesContent(_ notes: UpdateNotes) -> some View {
@@ -564,14 +591,7 @@ private struct UpdateCompleteView: View {
             }
         }
         .frame(width: width)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(solidBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(theme.popupRowBorder.opacity(0.6), lineWidth: 0.5)
-                )
-        )
+        .background(theme.popupBackground.opacity(effectiveBackgroundOpacity))
     }
 
     private func visibleSections(_ notes: UpdateNotes) -> [UpdateNotes.Section] {
@@ -651,7 +671,7 @@ private struct UpdateCompleteView: View {
                     Text(title)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(theme.popupPrimaryText)
-                    + Text("　" + item.body)
+                    + Text(linkified("　" + item.body, item: item))
                         .font(.system(size: 13))
                         .foregroundColor(theme.popupSecondaryText)
                 } else {
