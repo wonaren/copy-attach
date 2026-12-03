@@ -183,6 +183,40 @@ enum UpdateNotesParser {
         return UpdateNotes.Item(title: nil, body: body, linkText: linkText, linkURL: linkURL)
     }
 
+    private static func isVideoFileURL(_ s: String) -> Bool {
+        let lower = s.lowercased()
+        for ext in [".mp4", ".mov", ".m4v", ".webm"] {
+            if lower.contains(ext) {
+                let path = lower.components(separatedBy: "?")[0].components(separatedBy: "#")[0]
+                if path.hasSuffix(ext) { return true }
+            }
+        }
+        return false
+    }
+
+    static func videoLink(from text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if let re = try? NSRegularExpression(pattern: "^\\[[^\\]]*\\]\\(([^)]+)\\)$"),
+           let m = re.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) {
+            let url = (trimmed as NSString).substring(with: m.range(at: 1))
+            if isVideoFileURL(url) { return url }
+        }
+        if isVideoFileURL(trimmed), !trimmed.contains(" ") { return trimmed }
+        return nil
+    }
+
+    static func posterURL(forVideoURL url: String) -> String {
+        let exts = [".mp4", ".mov", ".m4v", ".webm"]
+        for ext in exts {
+            if let range = url.lowercased().range(of: ext + "$", options: .regularExpression) {
+                var out = url
+                out.replaceSubrange(range, with: "-poster.jpg")
+                return out
+            }
+        }
+        return url + "-poster.jpg"
+    }
+
     static func videoAttribute(_ tag: String, name: String) -> String? {
         guard let re = try? NSRegularExpression(pattern: "\(name)=\"([^\"]*)\"")
         else { return nil }
@@ -242,12 +276,24 @@ enum UpdateNotesParser {
                 let md = inlineHTMLToMarkdown(ns.substring(with: m.range(at: 2)))
                 guard !md.isEmpty else { continue }
                 if notes.sections.isEmpty { notes.sections.append(UpdateNotes.Section(title: "")) }
-                notes.sections[notes.sections.count - 1].items.append(splitItem(md))
+                if let videoURL = videoLink(from: md), let (vw, vh) = videoDimensions(fromURL: videoURL) {
+                    notes.sections[notes.sections.count - 1].videos.append(
+                        UpdateNotes.Video(url: videoURL, width: vw, height: vh, posterURL: posterURL(forVideoURL: videoURL))
+                    )
+                } else {
+                    notes.sections[notes.sections.count - 1].items.append(splitItem(md))
+                }
             } else if m.range(at: 3).location != NSNotFound {
                 let md = inlineHTMLToMarkdown(ns.substring(with: m.range(at: 3)))
                 guard !md.isEmpty else { continue }
                 if notes.sections.isEmpty { notes.sections.append(UpdateNotes.Section(title: "")) }
-                notes.sections[notes.sections.count - 1].paragraphs.append(md)
+                if let videoURL = videoLink(from: md), let (vw, vh) = videoDimensions(fromURL: videoURL) {
+                    notes.sections[notes.sections.count - 1].videos.append(
+                        UpdateNotes.Video(url: videoURL, width: vw, height: vh, posterURL: posterURL(forVideoURL: videoURL))
+                    )
+                } else {
+                    notes.sections[notes.sections.count - 1].paragraphs.append(md)
+                }
             }
         }
         if notes.sections.isEmpty { notes.plain = html }

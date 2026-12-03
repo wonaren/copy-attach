@@ -8,7 +8,7 @@
 
 - **钉图**：选中图片按 ⌘P，把图片钉在屏幕上随时查看。可拖动、缩放、贴边收起，也能晃几下拖进其他应用；双击关闭。
 
-<video src="https://cdn.jsdelivr.net/gh/wonaren/copy-attach@master/videos/changelog/pin-image-demo-v0.115-1108x720.mp4" poster="https://cdn.jsdelivr.net/gh/wonaren/copy-attach@master/videos/changelog/pin-image-demo-v0.115-1108x720-poster.jpg"></video>
+[▶ 观看钉图演示视频](https://cdn.jsdelivr.net/gh/wonaren/copy-attach@master/videos/changelog/pin-image-demo-v0.115-1108x720.mp4)
 
 - **复制与粘贴音效**（功能 → 音效，默认关闭）：复制或粘贴时播放系统音效，可分别开关、选择音色。
 - **关闭动画**（通用 → 关闭动画，默认关闭）：一键取消所有动画。

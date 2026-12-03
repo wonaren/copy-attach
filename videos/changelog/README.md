@@ -18,12 +18,12 @@
      videos/changelog/<名字>-<宽>x<高>-poster.jpg
    ```
 
-3. **写入 CHANGELOG.md**（HTML 原样进入 Release body，GitHub 页也会渲染成播放器）：
+3. **写入 CHANGELOG.md**，用普通 markdown 链接，单独一行、放在对应小节条目之后：
 
-   ```html
-   <video src="https://cdn.jsdelivr.net/gh/wonaren/copy-attach@master/videos/changelog/<名字>-<宽>x<高>.mp4" poster="https://cdn.jsdelivr.net/gh/wonaren/copy-attach@master/videos/changelog/<名字>-<宽>x<高>-poster.jpg"></video>
+   ```markdown
+   [▶ 观看演示视频](https://cdn.jsdelivr.net/gh/wonaren/copy-attach@master/videos/changelog/<名字>-<宽>x<高>.mp4)
    ```
 
-   放在对应小节条目之后、`###` 下一小节之前，视频会归入该小节。URL 用 `@master` + 版本化文件名：jsdelivr 对 master 有缓存，但每次发版文件名不同所以天然失效不了旧内容。两个文件必须**先于 release 推送进 master**（打 tag 前 commit 并 push），否则首次发布时 CDN 拉不到。
+   **不要用 `<video>` 标签**：实测 GitHub 渲染 release 时会把外部 `<video>` 整个剥掉（页面和 atom feed 里都不存在），只有链接能活下来。应用弹窗检测到「整条内容只是一个指向视频文件的链接」时，会就地把链接换成内嵌播放器；GitHub 页面上则是普通的可点击链接，两条路径都成立。URL 用 `@master` + 版本化文件名。两个文件必须**先于 release 推送进 master**（打 tag 前 commit 并 push），否则首次发布时 CDN 拉不到。
 
 4. jsdelivr 单文件上限 20MB，超出请进一步压缩（降 crf 或分辨率）。
