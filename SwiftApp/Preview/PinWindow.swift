@@ -14,13 +14,7 @@ final class PinWindow: NSPanel {
     private static let slideCurve = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
     private static let minShortSide: CGFloat = 120
 
-    @discardableResult
-    static func pin(image: DecodedImage, item: ClipboardItem, center: NSPoint) -> PinWindow {
-        if let existing = byEntry[item.id] {
-            existing.bringToFront()
-            return existing
-        }
-        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
+    static func naturalSize(image: DecodedImage, screen: NSScreen?) -> NSSize {
         let scale = screen?.backingScaleFactor ?? 2
         var size: NSSize
         if let s = image.surface {
@@ -38,6 +32,17 @@ final class PinWindow: NSPanel {
             }
             size = NSSize(width: size.width * fit, height: size.height * fit)
         }
+        return size
+    }
+
+    @discardableResult
+    static func pin(image: DecodedImage, item: ClipboardItem, center: NSPoint, animated: Bool = true) -> PinWindow {
+        if let existing = byEntry[item.id] {
+            existing.bringToFront()
+            return existing
+        }
+        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
+        let size = naturalSize(image: image, screen: screen)
         let target = Self.clampOnScreen(NSRect(x: center.x - size.width / 2,
                                                y: center.y - size.height / 2,
                                                width: size.width, height: size.height))
@@ -48,7 +53,9 @@ final class PinWindow: NSPanel {
         open.insert(window)
         byEntry[item.id] = window
         window.orderFrontRegardless()
-        window.appear()
+        if animated {
+            window.appear()
+        }
         return window
     }
 
@@ -155,6 +162,15 @@ final class PinWindow: NSPanel {
         close()
         Self.open.remove(self)
         if Self.byEntry[entryId] === self { Self.byEntry[entryId] = nil }
+    }
+
+    func moveCentered(to point: NSPoint) {
+        if isDocked { expand() }
+        let target = Self.clampOnScreen(NSRect(x: point.x - frame.width / 2,
+                                               y: point.y - frame.height / 2,
+                                               width: frame.width, height: frame.height))
+        restoreFrame = target
+        animateFrame(to: target, duration: 0.18)
     }
 
     func bringToFront() {

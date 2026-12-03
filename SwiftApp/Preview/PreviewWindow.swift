@@ -130,6 +130,117 @@ class PreviewWindow: NSPanel {
     var onPaste: ((Int) -> Void)?
     var onClose: (() -> Void)?
     var onPin: (() -> Void)?
+    var onPinDragStarted: (() -> Void)?
+    var onPinDropped: ((NSPoint) -> Void)?
+
+    private(set) var isPinDragActive = false
+    private(set) var didPinMorph = false
+    private var pinDragMouseDown: NSPoint?
+    private var pinDragGrabOffset: NSPoint = .zero
+    private var pinDragCommitted = false
+    private var pinMorphStart: CFAbsoluteTime = 0
+    private var pinMorphFrom: NSRect = .zero
+    private var pinMorphTargetSize: NSSize = .zero
+    private var pinMorphGrabFrac = NSPoint(x: 0.5, y: 0.5)
+    private var pinDragLastPoint: NSPoint = .zero
+    private var pinMorphTimer: Timer?
+
+    func beginPinMorph(targetSize: NSSize) {
+        guard isPinDragActive, !didPinMorph, targetSize.width > 0, targetSize.height > 0 else { return }
+        didPinMorph = true
+        hasShadow = true
+        hoverState.isHovering = false
+        pinMorphFrom = frame
+        pinMorphTargetSize = targetSize
+        pinMorphGrabFrac = NSPoint(x: pinDragGrabOffset.x / max(frame.width, 1),
+                                   y: pinDragGrabOffset.y / max(frame.height, 1))
+        pinMorphStart = CFAbsoluteTimeGetCurrent()
+        guard ReduceMotion.duration(0.22) > 0 else {
+            applyPinMorphFrame(at: pinDragLastPoint, progress: 1)
+            return
+        }
+        pinMorphTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let t = (CFAbsoluteTimeGetCurrent() - self.pinMorphStart) / 0.22
+                if t >= 1 {
+                    self.applyPinMorphFrame(at: self.pinDragLastPoint, progress: 1)
+                    self.pinMorphTimer?.invalidate()
+                    self.pinMorphTimer = nil
+                } else {
+                    let eased = 1 - pow(1 - t, 3)
+                    self.applyPinMorphFrame(at: self.pinDragLastPoint, progress: eased)
+                }
+            }
+        }
+        pinMorphTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .eventTracking)
+    }
+
+    private func pinMorphProgress() -> CGFloat {
+        guard didPinMorph else { return 0 }
+        let t = (CFAbsoluteTimeGetCurrent() - pinMorphStart) / 0.22
+        let clamped = max(0, min(1, t))
+        return ReduceMotion.duration(0.22) > 0 ? 1 - pow(1 - clamped, 3) : 1
+    }
+
+    private func applyPinMorphFrame(at point: NSPoint, progress: CGFloat) {
+        let size = NSSize(width: pinMorphFrom.width + (pinMorphTargetSize.width - pinMorphFrom.width) * progress,
+                          height: pinMorphFrom.height + (pinMorphTargetSize.height - pinMorphFrom.height) * progress)
+        setFrame(NSRect(x: point.x - pinMorphGrabFrac.x * size.width,
+                        y: point.y - pinMorphGrabFrac.y * size.height,
+                        width: size.width, height: size.height), display: true)
+        invalidateShadow()
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard presentation == .mini else {
+            super.sendEvent(event)
+            return
+        }
+        let screenPoint = self.convertPoint(toScreen: event.locationInWindow)
+        switch event.type {
+        case .leftMouseDown:
+            pinDragMouseDown = screenPoint
+            pinDragGrabOffset = NSPoint(x: event.locationInWindow.x, y: event.locationInWindow.y)
+            pinDragCommitted = false
+        case .leftMouseDragged:
+            guard let down = pinDragMouseDown else { return }
+            pinDragLastPoint = screenPoint
+            if !pinDragCommitted, currentItem.isImage,
+               hypot(screenPoint.x - down.x, screenPoint.y - down.y) >= 4 {
+                pinDragCommitted = true
+                isPinDragActive = true
+                hoverState.isHovering = false
+                onPinDragStarted?()
+            }
+            if pinDragCommitted {
+                if didPinMorph {
+                    applyPinMorphFrame(at: screenPoint, progress: pinMorphProgress())
+                } else {
+                    setFrameOrigin(NSPoint(x: screenPoint.x - pinDragGrabOffset.x,
+                                           y: screenPoint.y - pinDragGrabOffset.y))
+                    invalidateShadow()
+                }
+            }
+        case .leftMouseUp:
+            let committed = pinDragCommitted
+            pinDragMouseDown = nil
+            pinDragCommitted = false
+            isPinDragActive = false
+            pinMorphTimer?.invalidate()
+            pinMorphTimer = nil
+            if committed {
+                onPinDropped?(screenPoint)
+            } else {
+                onExpand?()
+            }
+        default:
+            super.sendEvent(event)
+        }
+    }
 
     private struct TextHeightCacheKey: Hashable {
         let entryId: Int
@@ -338,7 +449,7 @@ class PreviewWindow: NSPanel {
     }
 
     func updateMini(item: ClipboardItem, frame: NSRect) {
-        guard presentation == .mini else { return }
+        guard presentation == .mini, !isPinDragActive else { return }
         if currentItemId != item.id {
             currentItemId = item.id
             currentItem = item
@@ -430,6 +541,8 @@ class PreviewWindow: NSPanel {
     }
 
     override func close() {
+        pinMorphTimer?.invalidate()
+        pinMorphTimer = nil
         dismissState.isDismissing = false
         dismissState.duration = ReduceMotion.duration(0.15)
         dismissState.scale = ReduceMotion.scale(1.04)

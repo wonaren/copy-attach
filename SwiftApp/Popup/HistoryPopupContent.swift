@@ -116,6 +116,10 @@ struct HistoryPopupContent: View {
     @State var hoverPreviewShowTask: Task<Void, Never>?
     @State var hoverPreviewHideTask: Task<Void, Never>?
     @State var sidePreviewAutoHideTask: Task<Void, Never>?
+    @State var pinDragDecodeTask: Task<DecodedImage?, Never>?
+    @State var pinDragMini: PreviewWindow?
+    @State var pinDragItem: ClipboardItem?
+    @State var pinPreviewSessionToken: UUID?
     @State private var isControlPressed: Bool = false
     @State private var isCommandPressed: Bool = false
     @State private var isRightCommandPressed: Bool = false
@@ -1316,15 +1320,14 @@ struct HistoryPopupContent: View {
                 if PasteDeliveryMode.current == .keystroke {
                     shortcutHint(key: "⌘C", label: "批量入队/发送")
                 }
-                shortcutHint(key: "⌘1~9", label: "快速选择")
+                shortcutHint(key: "⌘左1~9", label: "快速选择")
                 shortcutHint(key: "⌘Z", label: "撤销")
             } else {
                 shortcutHint(key: "⌘P", label: "钉图")
-                shortcutHint(key: "⌥P", label: "收藏/取消")
+                shortcutHint(key: "⌥P", label: "收藏")
                 shortcutHint(key: "Space", label: "预览")
                 shortcutHint(key: "⌃⌫", label: "删除")
                 shortcutHint(key: "⌘Z", label: "撤销")
-                shortcutHint(key: "左⌘1~9", label: "快速选择")
                 shortcutHint(key: "右⌘1~9", label: "槽位")
             }
         }

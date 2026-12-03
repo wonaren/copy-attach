@@ -183,6 +183,12 @@ extension HistoryPopupContent {
         mini.onExpand = {
             expandHoverPreview()
         }
+        mini.onPinDragStarted = {
+            startPinDragDecode()
+        }
+        mini.onPinDropped = { point in
+            finishPinDrag(at: point)
+        }
         mini.onHoverChange = { inside in
             handleMiniHoverChange(inside)
         }
@@ -241,6 +247,7 @@ extension HistoryPopupContent {
     }
 
     func handleMiniHoverChange(_ inside: Bool) {
+        guard popupWindow?.hoverPreviewPanel?.isPinDragActive != true else { return }
         guard !showPreview else { return }
         if inside {
             cancelPendingHoverPreview()
@@ -288,6 +295,77 @@ extension HistoryPopupContent {
             mini.fadeOutAndClose(duration: 0.32, scale: 0.94, blur: 10.0)
         } else {
             mini.fadeOutAndClose()
+        }
+    }
+
+    func startPinDragDecode() {
+        guard case .image(_, let dbId, let width, let height, _, _, _, _, _) = hoverPreviewItem, dbId != 0,
+              let mini = popupWindow?.hoverPreviewPanel,
+              let popup = popupWindow else { return }
+        let item = hoverPreviewItem
+        pinDragItem = item
+        pinDragMini = mini
+        cancelPendingHoverPreview()
+        hoverPreviewHideTask?.cancel()
+        hoverPreviewHideTask = nil
+        sidePreviewAutoHideTask?.cancel()
+        sidePreviewAutoHideTask = nil
+        hoverPreviewEntryId = nil
+        hoverPreviewItem = nil
+        hoverPreviewSource = nil
+        keyboardPreviewTargetId = nil
+        popup.hoverPreviewPanel = nil
+        if pinPreviewSessionToken == nil {
+            pinPreviewSessionToken = ImageDecode.beginPreviewSession()
+        }
+        let miniScreen = mini.screen ?? NSScreen.main
+        let budget = ImageDecode.previewBudget(width: width, height: height,
+                                               screenSize: miniScreen?.frame.size ?? CGSize(width: 1440, height: 900),
+                                               scale: miniScreen?.backingScaleFactor ?? 2)
+        pinDragDecodeTask?.cancel()
+        pinDragDecodeTask = Task { @MainActor in
+            await ImageDecode.previewImageAsync(dbId: dbId, sourceWidth: width,
+                                                sourceHeight: height, maxPixel: budget)
+        }
+        popup.closeWithAnimation()
+        Task { @MainActor in
+            guard let decoded = await pinDragDecodeTask?.value ?? nil,
+                  pinDragMini === mini, mini.isPinDragActive else { return }
+            let screen = mini.screen ?? NSScreen.main
+            let size = PinWindow.naturalSize(image: decoded, screen: screen)
+            mini.beginPinMorph(targetSize: size)
+        }
+    }
+
+    func finishPinDrag(at point: NSPoint) {
+        guard let item = pinDragItem, item.isImage, let mini = pinDragMini else {
+            pinDragDecodeTask = nil
+            return
+        }
+        let decodeTask = pinDragDecodeTask
+        pinDragDecodeTask = nil
+        let sessionToken = pinPreviewSessionToken
+        pinPreviewSessionToken = nil
+        pinDragItem = nil
+        pinDragMini = nil
+        let morphing = mini.didPinMorph
+        let dropCenter = NSPoint(x: mini.frame.midX, y: mini.frame.midY)
+        Task { @MainActor in
+            defer {
+                mini.close()
+                if let sessionToken {
+                    ImageDecode.endPreviewSession(sessionToken)
+                }
+            }
+            let flat: DecodedImage? = await decodeTask?.value ?? nil
+            guard let decoded = flat else {
+                showToast("图片加载失败，请重试", icon: "exclamationmark.triangle.fill")
+                return
+            }
+            let pin = PinWindow.pin(image: decoded, item: item, center: dropCenter, animated: !morphing)
+            if !pin.frame.contains(dropCenter) {
+                pin.moveCentered(to: dropCenter)
+            }
         }
     }
 }
