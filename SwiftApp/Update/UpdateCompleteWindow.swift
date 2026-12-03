@@ -209,14 +209,15 @@ enum UpdateNotesParser {
         return url
     }
 
-    static func makeVideo(fromRawURL raw: String) -> UpdateNotes.Video? {
+    static func makeVideo(fromRawURL raw: String, filenameHint: String? = nil) -> UpdateNotes.Video? {
         guard isVideoFileURL(raw) else { return nil }
         let canonical = canonicalVideoURL(raw)
-        let dims = videoDimensions(fromURL: raw) ?? (CGFloat(16), CGFloat(9))
+        let dims = videoDimensions(fromURL: raw)
+            ?? filenameHint.flatMap { videoDimensions(fromURL: $0) }
+            ?? (CGFloat(16), CGFloat(9))
         var poster: String?
-        let path = raw.components(separatedBy: "?")[0]
         if videoDimensions(fromURL: raw) != nil {
-            poster = posterURL(forVideoURL: path)
+            poster = posterURL(forVideoURL: raw.components(separatedBy: "?")[0])
         }
         return UpdateNotes.Video(url: canonical, width: dims.0, height: dims.1, posterURL: poster)
     }
@@ -275,6 +276,13 @@ enum UpdateNotesParser {
                 notes.date = "\(y) 年 \(Int(mo) ?? 0) 月 \(Int(d) ?? 0) 日"
             }
         }
+        var filenameHints: [String] = []
+        if let fre = try? NSRegularExpression(pattern: "class=\"m-1\"[^>]*>([^<]+\\.(?:mp4|mov|m4v|webm))", options: [.caseInsensitive]) {
+            let hns = html as NSString
+            for fm in fre.matches(in: html, range: NSRange(location: 0, length: hns.length)) {
+                filenameHints.append(hns.substring(with: fm.range(at: 1)))
+            }
+        }
         guard let re = try? NSRegularExpression(
             pattern: "<h3[^>]*>(.*?)</h3>|<li[^>]*>(.*?)</li>|<p[^>]*>(.*?)</p>|(<video\\s[^>]*>)",
             options: [.dotMatchesLineSeparators]
@@ -283,11 +291,14 @@ enum UpdateNotesParser {
             return notes
         }
         let ns = html as NSString
+        var videoIndex = 0
         for m in re.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
             if m.range(at: 4).location != NSNotFound {
                 let tag = ns.substring(with: m.range(at: 4))
+                let hint = videoIndex < filenameHints.count ? filenameHints[videoIndex] : nil
+                videoIndex += 1
                 guard let src = videoAttribute(tag, name: "src"), !src.isEmpty,
-                      let video = makeVideo(fromRawURL: src) else { continue }
+                      let video = makeVideo(fromRawURL: src, filenameHint: hint) else { continue }
                 if notes.sections.isEmpty { notes.sections.append(UpdateNotes.Section(title: "")) }
                 notes.sections[notes.sections.count - 1].videos.append(video)
                 continue
