@@ -15,6 +15,7 @@ private struct PlayerRepresentable: NSViewRepresentable {
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         let player = AVPlayer(url: url)
+        player.isMuted = true
         view.player = player
         view.controlsStyle = .inline
         view.videoGravity = .resizeAspect
@@ -25,7 +26,10 @@ private struct PlayerRepresentable: NSViewRepresentable {
             let onReady = onReady
             context.coordinator.observation = item.observe(\.status, options: [.new]) { item, _ in
                 if item.status == .readyToPlay {
-                    DispatchQueue.main.async { onReady() }
+                    DispatchQueue.main.async {
+                        onReady()
+                        player.play()
+                    }
                 }
             }
         }
