@@ -630,12 +630,42 @@ private struct UpdateCompleteView: View {
         .padding(.bottom, 18)
     }
 
+    private func sectionAccent(_ title: String) -> (icon: String, color: Color)? {
+        switch title {
+        case "新增功能":
+            return ("sparkles", colorScheme == .dark
+                ? Color(nsColor: NSColor(srgbRed: 0.35, green: 0.78, blue: 0.45, alpha: 1))
+                : Color(nsColor: NSColor(srgbRed: 0.10, green: 0.55, blue: 0.24, alpha: 1)))
+        case "体验优化":
+            return ("arrow.up.forward.circle", colorScheme == .dark
+                ? Color(nsColor: NSColor(srgbRed: 0.38, green: 0.68, blue: 0.98, alpha: 1))
+                : Color(nsColor: NSColor(srgbRed: 0.10, green: 0.42, blue: 0.85, alpha: 1)))
+        case "问题修复":
+            return ("wrench.and.screwdriver", colorScheme == .dark
+                ? Color(nsColor: NSColor(srgbRed: 0.98, green: 0.65, blue: 0.30, alpha: 1))
+                : Color(nsColor: NSColor(srgbRed: 0.80, green: 0.45, blue: 0.05, alpha: 1)))
+        default:
+            return nil
+        }
+    }
+
     private func sectionView(_ section: UpdateNotes.Section) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if !section.title.isEmpty {
-                Text(section.title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(theme.popupDimText)
+                HStack(spacing: 6) {
+                    if let accent = sectionAccent(section.title) {
+                        Image(systemName: accent.icon)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(accent.color)
+                        Text(section.title)
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(accent.color)
+                    } else {
+                        Text(section.title)
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(theme.popupPrimaryText)
+                    }
+                }
             }
             ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
                 itemView(item)
