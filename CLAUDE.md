@@ -142,18 +142,18 @@ Homebrew cask 维护在独立仓库 `wonaren/homebrew-tap`（安装命令 `brew 
 **LSUIElement agent app**：`Info.plist` 设 `LSUIElement=true`，无 Dock 图标，只以 MenuBarExtra + 浮动 NSPanel 存在。级联后果：① 它不是合法粘贴目标——`CGEventPostToPid` 的目标 pid 绝不能是自身；② nonactivating panel 上浮期间 agent 收不到 `applicationDidBecomeActive`，预览捏合手势需 `NSApp.activate(ignoringOtherApps:)` 真实激活；③ 主弹窗与设置窗用 `.titled + .fullSizeContentView` 隐藏标题栏以拿到系统圆角（其余面板仍为无边框 NSPanel）。
 
 ```
-SwiftApp/（共 72 个 .swift 文件）
+SwiftApp/（共 74 个 .swift 文件）
   ├── CopyAttachApp.swift              ← @main, MenuBarExtra, 单实例守卫
   ├── ClipboardBackend.swift           ← Rust FFI 封装，@Observable，快照/历史变更等待器
   ├── HotkeyManager.swift              ← Carbon + NSEvent 双注册，录制模式
   ├── ColorTheme.swift                 ← 深色/浅色颜色体系
-  ├── App/AppDelegate.swift            ← 生命周期, 弹窗/设置窗(窗口 520×712、内容 520×680)管理, 启动时 dup2 stderr → 日志
+  ├── App/AppDelegate.swift            ← 生命周期, 弹窗(500×720)/设置窗(窗口 520×712、内容 520×680)管理, 启动时 dup2 stderr → 日志
   ├── Hotkey/                          ← 快捷键配置与全局槽位拦截（2 文件：HotkeyConfig / QuickSlotEventTap）
   ├── Settings/                        ← InlineSettingsView（10 文件：6 标签页 通用/功能/快捷键/存储/忽略/关于 + JustifiedParagraph / QuickSlotSettings / SheetDismissHelper）
   ├── Onboarding/                      ← 核心操作引导（5 文件：引导模型/浮窗卡片/聚光灯遮罩）
   ├── Queue/                           ← 粘贴队列（6 文件：状态管理/HUD窗口/HUD视图/CGEventTap拦截器/批量派发/批量HUD）
   ├── Popup/                           ← 主弹窗（20 文件：内容/窗口/事件/SwiftUI列表行/日期分组/行内备注/长文本/拖拽/批量拖拽/右键菜单/标签过滤/预览/动作/快捷槽位拨盘）
-  ├── Preview/                         ← 预览窗口（6 文件：窗口/内容/底栏/布局/缩放/预览表面）
+  ├── Preview/                         ← 预览与钉图窗口（8 文件：窗口/内容/底栏/布局/缩放/预览表面/钉图 PinWindow/贴边 PinDock）
   ├── Backend/                         ← 数据模型与缓存（6 文件：ClipboardItem / ImageDecode / AppIcon缓存 / PackedSnapshot / PasteDeliveryMode / PreviewDecodeGate）
   ├── Stress/                          ← 压力测试面板与视图模型（2 文件，依赖 STRESS=1 构建）
   ├── Update/                          ← 更新检查（并行竞速 + 缓存）、弹窗更新按钮、更新完成小窗与下载（4 文件，GitHub 优先，蓝奏云兜底）

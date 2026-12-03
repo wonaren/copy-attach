@@ -1,0 +1,26 @@
+== idle cold start 10k (no popup, no tracing) ==
+Physical footprint:         28.6M
+Physical footprint (peak):  28.6M
+Writable regions: Total=149.0M written=23.5M(16%) resident=23.7M(16%) swapped_out=0K(0%) unallocated=125.3M(84%)
+Writable regions: Total=147.4M written=23.2M(16%) resident=23.6M(16%) swapped_out=0K(0%) unallocated=123.9M(84%)
+
+cpu_idle_15x1s: 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+== popup open steady 10k ==
+Physical footprint:         58.3M
+Physical footprint (peak):  98.5M
+Writable regions: Total=203.5M written=54.7M(27%) resident=61.2M(30%) swapped_out=0K(0%) unallocated=142.3M(70%)
+Writable regions: Total=202.4M written=53.6M(26%) resident=61.0M(30%) swapped_out=0K(0%) unallocated=141.3M(70%)
+
+== after 12 open-close cycles 10k ==
+Physical footprint:         59.1M
+Physical footprint (peak):  98.5M
+Writable regions: Total=212.3M written=64.2M(30%) resident=71.1M(34%) swapped_out=0K(0%) unallocated=141.2M(66%)
+Writable regions: Total=208.3M written=59.2M(28%) resident=67.1M(32%) swapped_out=0K(0%) unallocated=141.2M(68%)
+
+== after 3 image previews 10k ==
+Physical footprint:         62.4M
+Physical footprint (peak):  98.5M
+Writable regions: Total=192.6M written=45.6M(24%) resident=53.0M(27%) swapped_out=1056K(1%) unallocated=138.6M(72%)
+Writable regions: Total=192.1M written=44.5M(23%) resident=52.5M(27%) swapped_out=1056K(1%) unallocated=138.6M(72%)
+
+MEMCHECK_DONE

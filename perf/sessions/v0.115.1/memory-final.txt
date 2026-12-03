@@ -1,0 +1,19 @@
+== 10k idle cold (no popup) ==
+Physical footprint:         28.2M
+Writable regions: Total=148.5M written=23.1M(16%) resident=23.3M(16%) swapped_out=0K(0%) unallocated=125.2M(84%)
+== 10k popup steady ==
+Physical footprint:         59.3M
+Writable regions: Total=208.5M written=59.5M(29%) resident=66.1M(32%) swapped_out=0K(0%) unallocated=142.4M(68%)
+== 10k after 12 cycles ==
+Physical footprint:         59.8M
+Writable regions: Total=211.8M written=65.3M(31%) resident=71.9M(34%) swapped_out=0K(0%) unallocated=139.9M(66%)
+== 3k idle cold (no popup) ==
+Physical footprint:         25.5M
+Writable regions: Total=140.3M written=20.8M(15%) resident=21.0M(15%) swapped_out=0K(0%) unallocated=119.3M(85%)
+== 3k popup steady ==
+Physical footprint:         56.1M
+Writable regions: Total=199.6M written=52.9M(27%) resident=59.5M(30%) swapped_out=0K(0%) unallocated=140.1M(70%)
+== 3k after 12 cycles ==
+Physical footprint:         56.4M
+Writable regions: Total=207.5M written=62.3M(30%) resident=68.9M(33%) swapped_out=0K(0%) unallocated=138.6M(67%)
+MEMFINAL_DONE
