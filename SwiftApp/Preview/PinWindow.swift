@@ -56,7 +56,32 @@ final class PinWindow: NSPanel {
         if animated {
             window.appear()
         }
+        window.persistPinFile(item: item)
         return window
+    }
+
+    private static func fileURL(forEntry entryId: Int) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("CopyAttach", isDirectory: true)
+            .appendingPathComponent("Pin", isDirectory: true)
+            .appendingPathComponent("pin-\(entryId).png")
+    }
+
+    static func cleanupStalePinFiles() {
+        Task.detached(priority: .utility) {
+            let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("CopyAttach", isDirectory: true)
+                .appendingPathComponent("Pin", isDirectory: true)
+            guard let files = try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+            let cutoff = Date().addingTimeInterval(-24 * 3600)
+            for file in files {
+                let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                if let modified, modified < cutoff {
+                    try? FileManager.default.removeItem(at: file)
+                }
+            }
+        }
     }
 
     static func focus(entryId: Int) -> Bool {
@@ -83,6 +108,24 @@ final class PinWindow: NSPanel {
     private var dragScreen: NSScreen?
     private var isDragging = false
     private var isLeavingDock = false
+    var pinFileURL: URL?
+
+    private func persistPinFile(item: ClipboardItem) {
+        guard let data = item.imageData else {
+            errorLog("Pin: failed to load PNG for persistence, entry \(item.id)")
+            return
+        }
+        let url = Self.fileURL(forEntry: item.id)
+        pinFileURL = url
+        Task.detached(priority: .utility) {
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+            } catch {
+                errorLog("Pin: failed to persist pin file \(url.lastPathComponent): \(error)")
+            }
+        }
+    }
 
     private init(frame: NSRect, image: DecodedImage, item: ClipboardItem) {
         entryId = item.id
@@ -96,7 +139,7 @@ final class PinWindow: NSPanel {
         hasShadow = true
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
-        collectionBehavior = [.fullScreenAuxiliary]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         animationBehavior = .none
         contentView = pinView
     }
@@ -155,6 +198,19 @@ final class PinWindow: NSPanel {
         }
     }
 
+    func restoreAfterCancelledDrag() {
+        ignoresMouseEvents = false
+        let duration = ReduceMotion.duration(0.15)
+        guard duration > 0 else {
+            alphaValue = 1
+            return
+        }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = duration
+            self.animator().alphaValue = 1
+        }
+    }
+
     func remove() {
         stopHoverMonitor()
         dock?.remove(self)
@@ -162,6 +218,12 @@ final class PinWindow: NSPanel {
         close()
         Self.open.remove(self)
         if Self.byEntry[entryId] === self { Self.byEntry[entryId] = nil }
+        if let url = pinFileURL {
+            pinFileURL = nil
+            Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
     func moveCentered(to point: NSPoint) {
@@ -187,7 +249,7 @@ final class PinWindow: NSPanel {
 
     func beginDrag(at point: NSPoint) {
         isDragging = true
-        isLeavingDock = mode == .docked
+        isLeavingDock = mode != .floating
         dragFullSize = mode == .floating ? frame.size : restoreFrame.size
         dragAnchor = NSPoint(x: (point.x - frame.minX) / max(frame.width, 1),
                              y: (point.y - frame.minY) / max(frame.height, 1))
@@ -229,8 +291,9 @@ final class PinWindow: NSPanel {
                           y: point.y - dragAnchor.y * dragFullSize.height,
                           width: dragFullSize.width,
                           height: dragFullSize.height)
-        if edgeProgress(at: point) >= 0.6 {
-            dock(to: nearestEdge(to: point), restoring: full, pointer: point)
+        let targetEdge = nearestEdge(to: point)
+        if edgeProgress(at: point) >= 0.6, canDockAtEdge(targetEdge) {
+            dock(to: targetEdge, restoring: full, pointer: point)
         } else {
             mode = .floating
             peekArmed = true
@@ -260,7 +323,28 @@ final class PinWindow: NSPanel {
         return abs(point.x - screen.minX) < abs(screen.maxX - point.x) ? .left : .right
     }
 
+    static func isSharedEdge(_ edge: Edge, on screen: NSScreen) -> Bool {
+        for other in NSScreen.screens where other !== screen {
+            let verticalOverlap = min(screen.frame.maxY, other.frame.maxY) - max(screen.frame.minY, other.frame.minY)
+            guard verticalOverlap > 1 else { continue }
+            switch edge {
+            case .left:
+                if abs(other.frame.maxX - screen.frame.minX) <= 1 { return true }
+            case .right:
+                if abs(other.frame.minX - screen.frame.maxX) <= 1 { return true }
+            }
+        }
+        return false
+    }
+
+    private func canDockAtEdge(_ edge: Edge) -> Bool {
+        guard let screen = dragScreen ?? hostScreen ?? NSScreen.main else { return true }
+        return !Self.isSharedEdge(edge, on: screen)
+    }
+
     func dock(to newEdge: Edge, restoring: NSRect, pointer: NSPoint) {
+        if let screen = Self.screen(containing: NSPoint(x: restoring.midX, y: restoring.midY)),
+           Self.isSharedEdge(newEdge, on: screen) { return }
         restoreFrame = Self.clampOnScreen(restoring)
         edge = newEdge
         let screen = Self.screen(containing: NSPoint(x: restoreFrame.midX, y: restoreFrame.midY))
@@ -304,6 +388,7 @@ final class PinWindow: NSPanel {
         stopHoverMonitor()
         dock?.remove(self)
         dock = nil
+        restoreFrame = Self.clampOnScreen(restoreFrame)
         animateFrame(to: restoreFrame, duration: 0.24)
     }
 
@@ -482,9 +567,11 @@ private final class PinView: SquircleMaskView, NSDraggingSource {
         if pin.isDocked {
             addMenuItem(to: menu, title: "展开钉图", symbol: "arrow.up.left.and.arrow.down.right") { pin.expand() }
         } else {
-            addMenuItem(to: menu, title: "贴边", symbol: "rectangle.righthalf.inset.filled.arrow.right") {
-                let right = pin.frame.midX > (pin.screen?.frame.midX ?? 0)
-                pin.dock(to: right ? .right : .left, restoring: pin.frame, pointer: self.screenPoint(event))
+            let right = pin.frame.midX > (pin.screen?.frame.midX ?? 0)
+            let targetEdge: PinWindow.Edge = right ? .right : .left
+            let shared = pin.screen.map { PinWindow.isSharedEdge(targetEdge, on: $0) } ?? false
+            addMenuItem(to: menu, title: "贴边", symbol: "rectangle.righthalf.inset.filled.arrow.right", enabled: !shared) {
+                pin.dock(to: targetEdge, restoring: pin.frame, pointer: self.screenPoint(event))
             }
         }
         menu.addItem(.separator())
@@ -504,18 +591,26 @@ private final class PinView: SquircleMaskView, NSDraggingSource {
     }
 
     private func copyImage() {
-        guard let data = item.imageData else {
-            errorLog("Pin: failed to load PNG for entry \(item.id)")
-            return
-        }
         do {
-            let url = try ClipboardDragProvider.temporaryImageURL(entryId: item.id)
-            try data.write(to: url, options: .atomic)
+            let url = try materializeDragFile()
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.absoluteString, forType: .fileURL)
         } catch {
             errorLog("Pin: failed to copy image for entry \(item.id): \(error)")
         }
+    }
+
+    private func materializeDragFile() throws -> URL {
+        let url = try ClipboardDragProvider.temporaryImageURL(entryId: item.id)
+        if let pinFile = pin?.pinFileURL, FileManager.default.fileExists(atPath: pinFile.path) {
+            try FileManager.default.copyItem(at: pinFile, to: url)
+            return url
+        }
+        guard let data = item.imageData else {
+            throw NSError(domain: "CopyAttach.Pin", code: 1)
+        }
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     private func screenPoint(_ event: NSEvent) -> NSPoint {
@@ -579,15 +674,9 @@ private final class PinView: SquircleMaskView, NSDraggingSource {
     }
 
     private func beginDragOut(with event: NSEvent) {
-        guard let data = item.imageData else {
-            errorLog("Pin: failed to load PNG for entry \(item.id)")
-            pin?.cancelDrag()
-            return
-        }
         let url: URL
         do {
-            url = try ClipboardDragProvider.temporaryImageURL(entryId: item.id)
-            try data.write(to: url, options: .atomic)
+            url = try materializeDragFile()
         } catch {
             errorLog("Pin: failed to materialize drag image for entry \(item.id): \(error)")
             pin?.cancelDrag()
@@ -616,7 +705,11 @@ private final class PinView: SquircleMaskView, NSDraggingSource {
     nonisolated func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
                                      operation: NSDragOperation) {
         MainActor.assumeIsolated {
-            pin?.remove()
+            if operation.isEmpty {
+                pin?.restoreAfterCancelledDrag()
+            } else {
+                pin?.remove()
+            }
         }
     }
 

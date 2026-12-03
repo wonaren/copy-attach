@@ -195,7 +195,7 @@
 - **条目被删除 / 清空 / 撤销重插**：钉图靠自己的 PNG 存活，复制与拖出不受影响；这是有意的。
 - **复制**：写 `public.file-url`（`monitor.rs` 忽略文件粘贴板，不会重复入库）。若以后改成写 `public.png` 数据，必须补自写抑制。
 - **拖出取消 / 成功**：钉图都留在原处。
-- **拖拽图像**：`setDraggingFrame(_:contents:)` 传 IOSurface 会得到空白，必须转成 `NSImage`。
+- **拖拽图像**：`setDraggingFrame(_:contents:)` 可以直接传 IOSurface——本机 A/B 实测缩略图渲染正常（SDK 文档允许 contents 为 CALayer 接受的任何对象）；此前「会空白」的记录无实测支撑，已作废。
 - **图仍在编码（dbId == 0）**：toast，不钉。
 - **极短/极宽图**：按矩形框适应（同预览规则），不按最长边。
 - **100% 视图**：= 源像素 / backingScale；超过屏幕时按「适应窗口」处理，菜单项改名。

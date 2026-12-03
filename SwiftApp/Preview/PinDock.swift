@@ -26,7 +26,39 @@ final class PinDock {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
     }
 
-    let screen: NSScreen
+    private static var screenObserver: NSObjectProtocol?
+
+    static func observeScreenChanges() {
+        guard screenObserver == nil else { return }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { rebuildDocks() }
+        }
+    }
+
+    private static func rebuildDocks() {
+        for (key, dock) in docks {
+            if let current = NSScreen.screens.first(where: { displayID(of: $0) == key.display }) {
+                if current !== dock.screen {
+                    dock.screen = current
+                }
+                dock.relayout(animated: true)
+            } else {
+                let members = dock.members
+                for pin in members {
+                    pin.expand()
+                }
+                if members.isEmpty {
+                    docks[key] = nil
+                }
+            }
+        }
+    }
+
+    var screen: NSScreen
     let edge: PinWindow.Edge
     private(set) var members: [PinWindow] = []
     private(set) var scale: CGFloat = 1
@@ -90,8 +122,8 @@ final class PinDock {
     func peekFrame(for pin: PinWindow) -> NSRect {
         let ear = earFrame(for: pin)
         let x = edge == .right
-            ? screen.frame.maxX - Self.peekGap - ear.width
-            : screen.frame.minX + Self.peekGap
+            ? screen.visibleFrame.maxX - Self.peekGap - ear.width
+            : screen.visibleFrame.minX + Self.peekGap
         return NSRect(x: x, y: ear.minY, width: ear.width, height: ear.height)
     }
 
@@ -102,7 +134,7 @@ final class PinDock {
     }
 
     private func edgeX(width: CGFloat) -> CGFloat {
-        edge == .right ? screen.frame.maxX - Self.earWidth : screen.frame.minX - width + Self.earWidth
+        edge == .right ? screen.visibleFrame.maxX - Self.earWidth : screen.visibleFrame.minX - width + Self.earWidth
     }
 
     private func index(for y: CGFloat, excluding pin: PinWindow? = nil) -> Int {
@@ -118,10 +150,10 @@ final class PinDock {
         guard !members.isEmpty else { return }
         let gaps = Self.gap * CGFloat(members.count - 1)
         let natural = members.reduce(0) { $0 + $1.miniSize.height }
-        let available = screen.frame.height - Self.margin * 2
+        let available = screen.visibleFrame.height - Self.margin * 2
         scale = natural + gaps > available ? max(0.1, (available - gaps) / max(natural, 1)) : 1
         let total = natural * scale + gaps
-        topY = min(max(topY, screen.frame.minY + Self.margin + total), screen.frame.maxY - Self.margin)
+        topY = min(max(topY, screen.visibleFrame.minY + Self.margin + total), screen.visibleFrame.maxY - Self.margin)
         var cursor = topY
         for member in members {
             let width = member.miniSize.width * scale

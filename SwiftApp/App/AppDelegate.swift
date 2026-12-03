@@ -41,6 +41,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         UpdateDownloader.cleanupLegacyArtifacts()
 
+        PinWindow.cleanupStalePinFiles()
+        PinDock.observeScreenChanges()
+
         UpdateBadge.shared.loadCache()
         showPendingUpdateCompletion()
 

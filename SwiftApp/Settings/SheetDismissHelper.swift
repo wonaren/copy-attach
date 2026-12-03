@@ -136,7 +136,8 @@ private struct WindowPanelPresenter: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         if isPresented {
             guard context.coordinator.panel == nil else { return }
-            let hosting = NSHostingController(rootView: content)
+            let hosting = NSHostingView(rootView: content)
+            hosting.safeAreaRegions = []
             let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 470, height: 400),
                                 styleMask: [.titled, .closable, .fullSizeContentView],
                                 backing: .buffered,
@@ -160,9 +161,9 @@ private struct WindowPanelPresenter: NSViewRepresentable {
             material.state = .active
             material.autoresizingMask = [.width, .height]
             container.addSubview(material)
-            hosting.view.frame = container.bounds
-            hosting.view.autoresizingMask = [.width, .height]
-            container.addSubview(hosting.view)
+            hosting.frame = container.bounds
+            hosting.autoresizingMask = [.width, .height]
+            container.addSubview(hosting)
             panel.contentView = container
             context.coordinator.panel = panel
             context.coordinator.onClose = {

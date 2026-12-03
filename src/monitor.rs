@@ -40,11 +40,13 @@ const BURST_FAST_POLLS: u64 = 30;
 struct CaptureBurst {
     last_change: Option<Instant>,
     last_capture: Option<(Instant, u64)>,
+    pending_final: bool,
 }
 
 static CAPTURE_BURST: Mutex<CaptureBurst> = Mutex::new(CaptureBurst {
     last_change: None,
     last_capture: None,
+    pending_final: false,
 });
 
 fn burst_lock() -> std::sync::MutexGuard<'static, CaptureBurst> {
@@ -57,7 +59,22 @@ fn burst_continues_previous_change(now: Instant) -> bool {
         .last_change
         .is_some_and(|previous| now.duration_since(previous) < BURST_QUIET);
     burst.last_change = Some(now);
+    if continues {
+        burst.pending_final = true;
+    }
     continues
+}
+
+fn burst_take_pending_final(now: Instant) -> bool {
+    let mut burst = burst_lock();
+    let expired = burst
+        .last_change
+        .is_some_and(|previous| now.duration_since(previous) >= BURST_QUIET);
+    if expired && burst.pending_final {
+        burst.pending_final = false;
+        return true;
+    }
+    false
 }
 
 fn burst_repeats_last_capture(now: Instant, hash: u64) -> bool {
@@ -430,16 +447,20 @@ pub(crate) fn clipboard_monitor(
         };
         drop(event_guard);
 
-        if observed_change_count.is_none() || is_self_write {
+        let pending_final_capture = observed_change_count.is_none() && burst_take_pending_final(Instant::now());
+
+        if (observed_change_count.is_none() && !pending_final_capture) || is_self_write {
             if !running.load(Ordering::SeqCst) { return; }
             thread::park_timeout(next_poll_interval());
             continue;
         }
 
-        crate::backend::FAST_POLLS_REMAINING.store(BURST_FAST_POLLS, Ordering::Relaxed);
+        if observed_change_count.is_some() {
+            crate::backend::FAST_POLLS_REMAINING.store(BURST_FAST_POLLS, Ordering::Relaxed);
+        }
 
         let observed_at = Instant::now();
-        if burst_continues_previous_change(observed_at) {
+        if !pending_final_capture && burst_continues_previous_change(observed_at) {
             if !running.load(Ordering::SeqCst) { return; }
             thread::park_timeout(next_poll_interval());
             continue;
@@ -559,6 +580,38 @@ mod tests {
             let mut burst = burst_lock();
             burst.last_change = None;
             burst.last_capture = None;
+            burst.pending_final = false;
+        }
+    }
+
+    #[test]
+    fn test_capture_burst_recovers_folded_final_state_after_quiet() {
+        let _shared = crate::tests::shared_state_guard();
+        {
+            let mut burst = burst_lock();
+            burst.last_change = None;
+            burst.last_capture = None;
+            burst.pending_final = false;
+        }
+
+        let first = Instant::now();
+        assert!(!burst_continues_previous_change(first), "the first observed change opens a burst");
+        assert!(!burst_take_pending_final(first + Duration::from_millis(50)), "nothing is pending before any fold");
+
+        assert!(burst_continues_previous_change(first + Duration::from_millis(100)), "a quick second write folds");
+        assert!(!burst_take_pending_final(first + Duration::from_millis(200)), "the burst is still inside the quiet window");
+        assert!(!burst_take_pending_final(first + Duration::from_millis(399)), "the quiet window has not expired yet");
+        assert!(burst_take_pending_final(first + Duration::from_millis(400)), "the final folded state becomes readable once the burst goes quiet");
+        assert!(!burst_take_pending_final(first + Duration::from_millis(600)), "the pending flag is consumed by the first quiet read");
+
+        assert!(!burst_continues_previous_change(first + Duration::from_millis(1000)), "a write after the quiet window is a fresh observation");
+        assert!(!burst_take_pending_final(first + Duration::from_millis(2000)), "a write that was not folded leaves nothing pending");
+
+        {
+            let mut burst = burst_lock();
+            burst.last_change = None;
+            burst.last_capture = None;
+            burst.pending_final = false;
         }
     }
 

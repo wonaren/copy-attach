@@ -58,7 +58,19 @@ extension HistoryPopupContent {
                                                scale: screen?.backingScaleFactor ?? 2)
         let center = popupWindow.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? NSEvent.mouseLocation
         let session = popupWindow?.closeSessionGeneration
+        if pinPreviewSessionToken == nil {
+            pinPreviewSessionToken = ImageDecode.beginPreviewSession()
+        }
+        let token = pinPreviewSessionToken
         Task { @MainActor in
+            defer {
+                if let token {
+                    ImageDecode.endPreviewSession(token)
+                }
+                if pinPreviewSessionToken == token {
+                    pinPreviewSessionToken = nil
+                }
+            }
             guard let decoded = await ImageDecode.previewImageAsync(dbId: dbId, sourceWidth: width,
                                                                     sourceHeight: height, maxPixel: budget) else {
                 showToast("图片加载失败，请重试", icon: "exclamationmark.triangle.fill")
