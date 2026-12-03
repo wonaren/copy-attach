@@ -1,5 +1,80 @@
 import AppKit
+import AVKit
 import SwiftUI
+
+private struct PlayerRepresentable: NSViewRepresentable {
+    let url: URL
+    let onReady: @Sendable () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var observation: NSKeyValueObservation?
+    }
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        let player = AVPlayer(url: url)
+        view.player = player
+        view.controlsStyle = .inline
+        view.videoGravity = .resizeAspect
+        view.showsFrameSteppingButtons = false
+        view.showsSharingServiceButton = false
+        view.showsFullScreenToggleButton = true
+        if let item = player.currentItem {
+            let onReady = onReady
+            context.coordinator.observation = item.observe(\.status, options: [.new]) { item, _ in
+                if item.status == .readyToPlay {
+                    DispatchQueue.main.async { onReady() }
+                }
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context _: Context) {
+        if let asset = nsView.player?.currentItem?.asset as? AVURLAsset, asset.url != url {
+            nsView.player?.pause()
+            nsView.player = AVPlayer(url: url)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: AVPlayerView, coordinator _: ()) {
+        nsView.player?.pause()
+        nsView.player = nil
+    }
+}
+
+private struct UpdateVideoPlayer: View {
+    let url: URL
+    let posterURL: URL?
+
+    @State private var ready = false
+    @State private var poster: NSImage?
+
+    var body: some View {
+        ZStack {
+            PlayerRepresentable(url: url) {
+                withAnimation(ReduceMotion.duration(0.2) > 0 ? .easeOut(duration: 0.2) : nil) {
+                    ready = true
+                }
+            }
+            if !ready, let poster {
+                Image(nsImage: poster)
+                    .resizable()
+                    .scaledToFill()
+                    .allowsHitTesting(false)
+            }
+        }
+        .clipped()
+        .task {
+            guard let posterURL else { return }
+            if let (data, _) = try? await URLSession.shared.data(from: posterURL) {
+                poster = NSImage(data: data)
+            }
+        }
+    }
+}
 
 struct UpdateNotes {
     struct Item {
@@ -8,13 +83,20 @@ struct UpdateNotes {
         var linkText: String?
         var linkURL: String?
     }
+    struct Video {
+        var url: String
+        var width: CGFloat
+        var height: CGFloat
+        var posterURL: String?
+    }
     struct Section {
         var title: String
         var items: [Item] = []
         var paragraphs: [String] = []
+        var videos: [Video] = []
 
         var isLinkOnly: Bool {
-            !items.isEmpty && paragraphs.isEmpty && items.allSatisfy { $0.linkURL != nil && $0.title == nil }
+            !items.isEmpty && paragraphs.isEmpty && videos.isEmpty && items.allSatisfy { $0.linkURL != nil && $0.title == nil }
         }
     }
     var sections: [Section] = []
@@ -101,6 +183,23 @@ enum UpdateNotesParser {
         return UpdateNotes.Item(title: nil, body: body, linkText: linkText, linkURL: linkURL)
     }
 
+    static func videoAttribute(_ tag: String, name: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: "\(name)=\"([^\"]*)\"")
+        else { return nil }
+        guard let m = re.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)) else { return nil }
+        return decodeEntities((tag as NSString).substring(with: m.range(at: 1)))
+    }
+
+    static func videoDimensions(fromURL url: String) -> (CGFloat, CGFloat)? {
+        let name = (url as NSString).lastPathComponent
+        guard let re = try? NSRegularExpression(pattern: "-(\\d+)x(\\d+)\\."),
+           let m = re.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) else { return nil }
+        let ns = name as NSString
+        guard let w = Double(ns.substring(with: m.range(at: 1))),
+              let h = Double(ns.substring(with: m.range(at: 2))), w > 0, h > 0 else { return nil }
+        return (CGFloat(w), CGFloat(h))
+    }
+
     static func parseHTML(_ html: String) -> UpdateNotes {
         var notes = UpdateNotes()
         if let re = try? NSRegularExpression(pattern: "<h2[^>]*>(.*?)</h2>", options: [.dotMatchesLineSeparators]),
@@ -116,7 +215,7 @@ enum UpdateNotesParser {
             }
         }
         guard let re = try? NSRegularExpression(
-            pattern: "<h3[^>]*>(.*?)</h3>|<li[^>]*>(.*?)</li>|<p[^>]*>(.*?)</p>",
+            pattern: "<h3[^>]*>(.*?)</h3>|<li[^>]*>(.*?)</li>|<p[^>]*>(.*?)</p>|(<video\\s[^>]*>)",
             options: [.dotMatchesLineSeparators]
         ) else {
             notes.plain = html
@@ -124,6 +223,17 @@ enum UpdateNotesParser {
         }
         let ns = html as NSString
         for m in re.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            if m.range(at: 4).location != NSNotFound {
+                let tag = ns.substring(with: m.range(at: 4))
+                guard let src = videoAttribute(tag, name: "src"), !src.isEmpty,
+                      let (vw, vh) = videoDimensions(fromURL: src) else { continue }
+                let poster = videoAttribute(tag, name: "poster")
+                if notes.sections.isEmpty { notes.sections.append(UpdateNotes.Section(title: "")) }
+                notes.sections[notes.sections.count - 1].videos.append(
+                    UpdateNotes.Video(url: src, width: vw, height: vh, posterURL: poster)
+                )
+                continue
+            }
             if m.range(at: 1).location != NSNotFound {
                 let title = inlineHTMLToMarkdown(ns.substring(with: m.range(at: 1)))
                 guard !title.isEmpty else { continue }
@@ -436,6 +546,14 @@ private struct UpdateCompleteView: View {
                     .lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
+            }
+            ForEach(Array(section.videos.enumerated()), id: \.offset) { _, video in
+                if let url = URL(string: video.url) {
+                    UpdateVideoPlayer(url: url, posterURL: video.posterURL.flatMap { URL(string: $0) })
+                        .aspectRatio(video.width / video.height, contentMode: .fit)
+                        .frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
             }
         }
     }
