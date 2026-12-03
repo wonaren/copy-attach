@@ -185,6 +185,9 @@ enum UpdateNotesParser {
 
     private static func isVideoFileURL(_ s: String) -> Bool {
         let lower = s.lowercased()
+        if lower.contains("user-attachments/assets/") { return true }
+        if lower.contains("private-user-images.githubusercontent.com") && lower.contains(".mp4") { return true }
+        if lower.contains("github-production-user-asset") && lower.contains(".mp4") { return true }
         for ext in [".mp4", ".mov", ".m4v", ".webm"] {
             if lower.contains(ext) {
                 let path = lower.components(separatedBy: "?")[0].components(separatedBy: "#")[0]
@@ -192,6 +195,30 @@ enum UpdateNotesParser {
             }
         }
         return false
+    }
+
+    static func canonicalVideoURL(_ url: String) -> String {
+        for host in ["private-user-images.githubusercontent.com", "github-production-user-asset"] {
+            if url.lowercased().contains(host),
+               let re = try? NSRegularExpression(pattern: "/[0-9]+/[0-9]+-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\."),
+               let m = re.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) {
+                let uuid = (url as NSString).substring(with: m.range(at: 1))
+                return "https://github.com/user-attachments/assets/\(uuid)"
+            }
+        }
+        return url
+    }
+
+    static func makeVideo(fromRawURL raw: String) -> UpdateNotes.Video? {
+        guard isVideoFileURL(raw) else { return nil }
+        let canonical = canonicalVideoURL(raw)
+        let dims = videoDimensions(fromURL: raw) ?? (CGFloat(16), CGFloat(9))
+        var poster: String?
+        let path = raw.components(separatedBy: "?")[0]
+        if videoDimensions(fromURL: raw) != nil {
+            poster = posterURL(forVideoURL: path)
+        }
+        return UpdateNotes.Video(url: canonical, width: dims.0, height: dims.1, posterURL: poster)
     }
 
     static func videoLink(from text: String) -> String? {
@@ -260,12 +287,9 @@ enum UpdateNotesParser {
             if m.range(at: 4).location != NSNotFound {
                 let tag = ns.substring(with: m.range(at: 4))
                 guard let src = videoAttribute(tag, name: "src"), !src.isEmpty,
-                      let (vw, vh) = videoDimensions(fromURL: src) else { continue }
-                let poster = videoAttribute(tag, name: "poster")
+                      let video = makeVideo(fromRawURL: src) else { continue }
                 if notes.sections.isEmpty { notes.sections.append(UpdateNotes.Section(title: "")) }
-                notes.sections[notes.sections.count - 1].videos.append(
-                    UpdateNotes.Video(url: src, width: vw, height: vh, posterURL: poster)
-                )
+                notes.sections[notes.sections.count - 1].videos.append(video)
                 continue
             }
             if m.range(at: 1).location != NSNotFound {
@@ -276,10 +300,8 @@ enum UpdateNotesParser {
                 let md = inlineHTMLToMarkdown(ns.substring(with: m.range(at: 2)))
                 guard !md.isEmpty else { continue }
                 if notes.sections.isEmpty { notes.sections.append(UpdateNotes.Section(title: "")) }
-                if let videoURL = videoLink(from: md), let (vw, vh) = videoDimensions(fromURL: videoURL) {
-                    notes.sections[notes.sections.count - 1].videos.append(
-                        UpdateNotes.Video(url: videoURL, width: vw, height: vh, posterURL: posterURL(forVideoURL: videoURL))
-                    )
+                if let videoURL = videoLink(from: md), let video = makeVideo(fromRawURL: videoURL) {
+                    notes.sections[notes.sections.count - 1].videos.append(video)
                 } else {
                     notes.sections[notes.sections.count - 1].items.append(splitItem(md))
                 }
@@ -287,10 +309,8 @@ enum UpdateNotesParser {
                 let md = inlineHTMLToMarkdown(ns.substring(with: m.range(at: 3)))
                 guard !md.isEmpty else { continue }
                 if notes.sections.isEmpty { notes.sections.append(UpdateNotes.Section(title: "")) }
-                if let videoURL = videoLink(from: md), let (vw, vh) = videoDimensions(fromURL: videoURL) {
-                    notes.sections[notes.sections.count - 1].videos.append(
-                        UpdateNotes.Video(url: videoURL, width: vw, height: vh, posterURL: posterURL(forVideoURL: videoURL))
-                    )
+                if let videoURL = videoLink(from: md), let video = makeVideo(fromRawURL: videoURL) {
+                    notes.sections[notes.sections.count - 1].videos.append(video)
                 } else {
                     notes.sections[notes.sections.count - 1].paragraphs.append(md)
                 }
