@@ -200,6 +200,9 @@ extension InlineSettingsView {
             )
             .onChange(of: showMenuBarIcon) { _, newValue in
                 UserDefaults.standard.set(newValue, forKey: "ShowMenuBarIcon")
+                if newValue {
+                    UserDefaults.standard.set(false, forKey: HistoryPopupContent.menuBarHintDismissedKey)
+                }
             }
             sectionDivider().padding(.vertical, 7)
             settingToggleRow(

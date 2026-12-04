@@ -91,6 +91,8 @@ struct HistoryPopupContent: View {
     static let popupBackgroundOpacityKey = "PopupBackgroundOpacity"
     static let popupBackgroundOpacityDefault = 0.7
     static let popupBackgroundOpacityRange = 0.30...1.0
+    static let menuBarIconKey = "ShowMenuBarIcon"
+    static let menuBarHintDismissedKey = "MenuBarHintDismissed"
 
     let onClose: () -> Void
 
@@ -100,6 +102,8 @@ struct HistoryPopupContent: View {
     @AppStorage(HistoryPopupContent.textSidePreviewEnabledKey) var textSidePreviewEnabled = false
     @AppStorage(HistoryPopupContent.imageSidePreviewEnabledKey) var imageSidePreviewEnabled = true
     @AppStorage(HistoryPopupContent.popupBackgroundOpacityKey) private var popupBackgroundOpacity = HistoryPopupContent.popupBackgroundOpacityDefault
+    @AppStorage(HistoryPopupContent.menuBarIconKey) private var showMenuBarIcon = true
+    @AppStorage(HistoryPopupContent.menuBarHintDismissedKey) private var menuBarHintDismissed = false
     @State private var mouseSelectedItemId: Int?
     @State var showPreview: Bool = false
     @State var hoverPreviewEntryId: Int?
@@ -890,10 +894,42 @@ struct HistoryPopupContent: View {
             FilterTabStrip(order: $tabOrder, hidden: $hiddenTabs, selected: filterMode) { mode in
                 switchToFilterTab(mode)
             }
+            menuBarHintChip
             updateBadgeButton
         }
         .padding(.vertical, 2)
         .animation(AppleMotion.snappy, value: filterMode)
+        .animation(AppleMotion.snappy, value: showsMenuBarHint)
+    }
+
+    private var showsMenuBarHint: Bool {
+        !showMenuBarIcon && !menuBarHintDismissed
+    }
+
+    @ViewBuilder
+    private var menuBarHintChip: some View {
+        if showsMenuBarHint {
+            MenuBarHintChip(
+                help: "CopyAttach 的菜单栏图标已关闭，点击「恢复」即可重新显示；也可以在偏好设置 → 通用中调整",
+                onRestore: restoreMenuBarIcon,
+                onDismiss: dismissMenuBarHint
+            )
+            .transition(ReduceMotion.transition(.opacity.combined(with: .scale(scale: 0.94))))
+        }
+    }
+
+    private func restoreMenuBarIcon() {
+        withAnimation(AppleMotion.snappy) {
+            showMenuBarIcon = true
+            menuBarHintDismissed = false
+        }
+        showToast("菜单栏图标已恢复", icon: "menubar.rectangle")
+    }
+
+    private func dismissMenuBarHint() {
+        withAnimation(AppleMotion.snappy) {
+            menuBarHintDismissed = true
+        }
     }
 
     @ViewBuilder
@@ -1359,6 +1395,10 @@ struct HistoryPopupContent: View {
             Text("复制文本或图片后将自动出现在这里")
                 .font(.system(size: 12))
                 .foregroundColor(theme.popupMutedText)
+            if showsMenuBarHint {
+                menuBarHintChip
+                    .padding(.top, 4)
+            }
             Spacer()
         }
         .transition(.opacity)
