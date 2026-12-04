@@ -65,7 +65,7 @@ jobs:
     name: Lint & Test
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -93,7 +93,7 @@ jobs:
       dmg_name: ${{ steps.version.outputs.dmg_name }}
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # 读取版本号
       - name: Read version from Cargo.toml
@@ -132,7 +132,7 @@ jobs:
 
       # 缓存 Rust 构建产物
       - name: Cache Rust build
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             target/release/
@@ -236,7 +236,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Prepare release notes
         env:
