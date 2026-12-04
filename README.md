@@ -5,7 +5,7 @@
 <h1 align="center">CopyAttach</h1>
 
 <p align="center">
-  <strong>做全网最轻量高效的自由开源 macOS 剪贴板管理器。</strong>
+  <strong>做全网最轻量高效的 macOS 剪贴板管理器。</strong>
 </p>
 
 <p align="center">
