@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+@available(macOS 11.0, *)
+private var backupContentType: UTType {
+    UTType(exportedAs: "cc.wonaren.copyattach.cabackup", conformingTo: .data)
+}
+
 extension InlineSettingsView {
     enum UndoBudgetChoice: CaseIterable, Identifiable {
         case single, small, medium, large, unlimited
@@ -434,9 +439,7 @@ extension InlineSettingsView {
         savePanel.nameFieldStringValue = "CopyAttach_\(dateStr).cabackup"
 
         if #available(macOS 11.0, *) {
-            if let type = UTType(filenameExtension: "cabackup") {
-                savePanel.allowedContentTypes = [type, .database, .data]
-            }
+            savePanel.allowedContentTypes = [backupContentType, .database, .data]
         }
 
         savePanel.begin { response in
@@ -464,9 +467,7 @@ extension InlineSettingsView {
         openPanel.canChooseFiles = true
 
         if #available(macOS 11.0, *) {
-            if let type = UTType(filenameExtension: "cabackup") {
-                openPanel.allowedContentTypes = [type, .database, .data]
-            }
+            openPanel.allowedContentTypes = [backupContentType, .database, .data]
         }
 
         openPanel.begin { response in
