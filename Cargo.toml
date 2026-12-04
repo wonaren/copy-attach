@@ -1,6 +1,6 @@
 [package]
 name = "copy-attach"
-version = "0.115.3-dev"
+version = "0.115.4-dev"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -14,7 +14,7 @@ objc2 = "0.6"
 objc2-core-graphics = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 png = "0.18"
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache"] }
 
 [features]
 stress-test = []
