@@ -36,6 +36,7 @@ CopyAttach 是一个 macOS 剪贴板历史管理器：Rust cdylib 后端（`src/
 5. **改任何大缓冲路径前**先读 `docs/engineering-notes.md` 的 madvise / claim 契约：`mark_pages_reusable` / `claim_pages` 必须成对且页对齐。
 6. **隔离测试用 `COPYATTACH_DATA_DIR`，不要起并行 GUI。** `src/db/schema.rs` 优先读取 `COPYATTACH_DATA_DIR=/tmp/...`（未设置才回退真实库；仅 `src/stress/inject.rs` 默认路径读 `HOME`）。不要用覆盖的 `HOME` 启动 GUI；单实例守卫也会让第二个 GUI 实例直接 `exit(0)`。
 7. **不在代码中写任何注释**（与 `CLAUDE.md` 一致）。用户可见字符串是中文，标识符是英文。
+8. **单人维护流程**：项目仅一人维护；除非用户明确要求，不开 PR，直接在本地 `master` 工作区修改、验证并提交。
 
 ## 边界与不变量
 
