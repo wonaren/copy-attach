@@ -25,13 +25,6 @@ CopyAttach 是一款专为 macOS 设计的极轻量、高效、自由开源剪�
 
 自 **v0.108.0** 起，CopyAttach 全面转为**完全免费与开源**，代码遵循 **GNU General Public License v3.0 (GPLv3)**。从渲染帧率到磁盘写入，从原子内存回收（madvise）到功耗治理，每个环节都经过严苛打磨，坚守**纯本地离线、零数据上传、零后台遥测**的极客精神。
 
-<p align="center">
-  <a href="https://cdn.jsdelivr.net/gh/wonaren/copy-attach@master/videos/copyattach-promo/renders/copyattach-promo.mp4"><img src="https://cdn.jsdelivr.net/gh/wonaren/copy-attach@master/videos/copyattach-promo/cover/cover-16x9-1280.jpg" alt="▶ 观看演示视频" width="720"></a>
-</p>
-<p align="center">
-  <a href="https://cdn.jsdelivr.net/gh/wonaren/copy-attach@master/videos/copyattach-promo/renders/copyattach-promo.mp4">▶ 观看演示视频</a>
-</p>
-
 ## 安装 <img src="https://cdn.simpleicons.org/homebrew/FBB040" height="24" alt="Homebrew">
 
 <p align="center">
