@@ -47,12 +47,60 @@ extension HistoryPopupContent {
             if let popup = popupWindow { popup.closeWithAnimation() } else { onClose() }
             return true
         }
-        closePreview()
         guard dbId != 0 else {
             showToast("图片仍在编码，请稍后再试", icon: "photo")
             return true
         }
-        let screen = popupWindow?.screen ?? NSScreen.main
+
+        if showPreview, let preview = popupWindow?.previewPanel, preview.itemId == item.id {
+            showPreview = false
+            popupWindow?.previewPanel = nil
+            OnboardingGuide.shared.refreshSpotlight()
+            let handoff = preview.largePinHandoff()
+            if let decoded = handoff.decoded {
+                PinWindow.pin(image: decoded, item: item, from: handoff.imageRect, targetCenter: nil)
+                DispatchQueue.main.async {
+                    preview.orderOut(nil)
+                    preview.close()
+                }
+                if let popup = popupWindow { popup.closeWithAnimation() } else { onClose() }
+                return true
+            }
+            pinImageAsync(item: item, dbId: dbId, width: width, height: height,
+                          handoffWindow: preview, keepWindowSize: true)
+            return true
+        }
+
+        if let mini = popupWindow?.hoverPreviewPanel, mini.itemId == item.id {
+            detachHoverPreviewForHandoff()
+            pinImageAsync(item: item, dbId: dbId, width: width, height: height,
+                          handoffWindow: mini, keepWindowSize: false)
+            return true
+        }
+
+        closePreview()
+        pinImageAsync(item: item, dbId: dbId, width: width, height: height,
+                      handoffWindow: nil, keepWindowSize: false)
+        return true
+    }
+
+    private func detachHoverPreviewForHandoff() {
+        cancelPendingHoverPreview()
+        hoverPreviewHideTask?.cancel()
+        hoverPreviewHideTask = nil
+        sidePreviewAutoHideTask?.cancel()
+        sidePreviewAutoHideTask = nil
+        hoverPreviewEntryId = nil
+        hoverPreviewItem = nil
+        hoverPreviewSource = nil
+        keyboardPreviewTargetId = nil
+        popupWindow?.hoverPreviewPanel = nil
+        OnboardingGuide.shared.refreshSpotlight()
+    }
+
+    private func pinImageAsync(item: ClipboardItem, dbId: Int, width: Int, height: Int,
+                               handoffWindow: PreviewWindow?, keepWindowSize: Bool) {
+        let screen = handoffWindow?.screen ?? popupWindow?.screen ?? NSScreen.main
         let budget = ImageDecode.previewBudget(width: width, height: height,
                                                screenSize: screen?.frame.size ?? CGSize(width: 1440, height: 900),
                                                scale: screen?.backingScaleFactor ?? 2)
@@ -64,6 +112,12 @@ extension HistoryPopupContent {
         let token = pinPreviewSessionToken
         Task { @MainActor in
             defer {
+                if let handoffWindow {
+                    DispatchQueue.main.async {
+                        handoffWindow.orderOut(nil)
+                        handoffWindow.close()
+                    }
+                }
                 if let token {
                     ImageDecode.endPreviewSession(token)
                 }
@@ -76,18 +130,22 @@ extension HistoryPopupContent {
                 showToast("图片加载失败，请重试", icon: "exclamationmark.triangle.fill")
                 return
             }
-            PinWindow.pin(image: decoded, item: item, center: center)
+            if let handoffWindow {
+                let startFrame = keepWindowSize ? handoffWindow.largeImageScreenRect() : handoffWindow.frame
+                PinWindow.pin(image: decoded, item: item, from: startFrame,
+                              targetCenter: keepWindowSize ? nil : center)
+            } else {
+                PinWindow.pin(image: decoded, item: item, center: center)
+            }
             guard let popup = popupWindow else { return onClose() }
             guard popup.closeSessionGeneration == session else { return }
             popup.closeWithAnimation()
         }
-        return true
     }
 
     func pinPreviewedImage() -> Bool {
-        guard showPreview, let preview = popupWindow?.previewPanel,
-              let item = displayItems.first(where: { $0.id == preview.itemId }) else { return false }
-        return pinImage(item)
+        guard showPreview, let preview = popupWindow?.previewPanel else { return false }
+        return pinImage(preview.item)
     }
 
     func openPreview(item: ClipboardItem) {
@@ -109,7 +167,7 @@ extension HistoryPopupContent {
             centerAt: popupCenter,
             onPaste: { self.pasteItem(id: $0) },
             onClose: { self.closePreview() },
-            onPin: previewItem.isImage ? { self.pinImage(previewItem) } : nil,
+            onPin: { _ = self.pinPreviewedImage() },
             onDismiss: { self.closePreview() }
         )
         popup.previewPanel = preview

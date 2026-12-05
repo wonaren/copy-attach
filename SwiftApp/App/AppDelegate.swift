@@ -86,6 +86,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             localKeyDownMonitor = nil
         }
         backendRetryTimer?.invalidate()
+        PinPinchEventTap.shared.stop()
         OnboardingGuide.shared.stop()
         if backendStarted { ClipboardBackend.shared.stop() }
     }

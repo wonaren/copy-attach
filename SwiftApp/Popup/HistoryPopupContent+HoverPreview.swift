@@ -235,7 +235,7 @@ extension HistoryPopupContent {
         mini.onExpand = nil
         mini.onPaste = { self.pasteItem(id: $0) }
         mini.onClose = { self.closePreview() }
-        mini.onPin = expanded.isImage ? { self.pinImage(expanded) } : nil
+        mini.onPin = { _ = self.pinPreviewedImage() }
         mini.onDismiss = { self.closePreview() }
         mini.orderFrontRegardless()
         mini.expandToLarge(item: expanded, centerAt: NSPoint(x: popup.frame.midX, y: popup.frame.midY)) {
@@ -352,7 +352,10 @@ extension HistoryPopupContent {
         let dropCenter = NSPoint(x: mini.frame.midX, y: mini.frame.midY)
         Task { @MainActor in
             defer {
-                mini.close()
+                DispatchQueue.main.async {
+                    mini.orderOut(nil)
+                    mini.close()
+                }
                 if let sessionToken {
                     ImageDecode.endPreviewSession(sessionToken)
                 }

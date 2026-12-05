@@ -121,6 +121,7 @@ class PreviewWindow: NSPanel {
     private var miniState: MiniPreviewState?
     private var currentItemId: Int = 0
     private var miniPreview: DecodedImage?
+    private var largePreview: DecodedImage?
     private let dismissState = PreviewDismissState()
     private let hoverState = PreviewHoverState()
 
@@ -254,6 +255,26 @@ class PreviewWindow: NSPanel {
     override var canBecomeKey: Bool { false }
 
     var itemId: Int { currentItemId }
+    var item: ClipboardItem { currentItem }
+
+    func largeImageScreenRect() -> NSRect {
+        let chrome: CGFloat = 1 + PreviewFooterBar.height
+        let containerW = frame.width
+        let containerH = max(1, frame.height - chrome)
+        guard case .image(_, _, let w, let h, _, _, _, _, _) = currentItem, w > 0, h > 0 else {
+            return NSRect(x: frame.minX, y: frame.minY + chrome, width: containerW, height: containerH)
+        }
+        let aspect = CGFloat(w) / CGFloat(h)
+        let imgW = min(containerW, ceil(containerH * aspect))
+        let imgH = min(containerH, ceil(imgW / aspect))
+        let imgX = frame.minX + (containerW - imgW) / 2
+        let imgY = frame.minY + chrome + (containerH - imgH) / 2
+        return NSRect(x: imgX, y: imgY, width: imgW, height: imgH)
+    }
+
+    func largePinHandoff() -> (imageRect: NSRect, decoded: DecodedImage?) {
+        (largeImageScreenRect(), largePreview)
+    }
 
     private var previewScreenScale: CGFloat {
         (self.screen ?? NSScreen.main)?.backingScaleFactor ?? 2
@@ -391,6 +412,10 @@ class PreviewWindow: NSPanel {
                 onPaste: onPaste,
                 onClose: onClose ?? dismiss,
                 onPin: onPin,
+                onFullImageLoaded: { [weak self] image in
+                    guard let self, self.currentItemId == item.id else { return }
+                    self.largePreview = image
+                },
                 dismissState: dismissState,
                 expandStartHeight: expandStartHeight,
                 expandEndHeight: expandEndHeight
@@ -467,6 +492,7 @@ class PreviewWindow: NSPanel {
         currentItemId = item.id
         presentation = .large
         miniState = nil
+        largePreview = nil
         centerAnchor = point
         isMovableByWindowBackground = true
         hoverState.isHovering = false
@@ -510,6 +536,7 @@ class PreviewWindow: NSPanel {
         guard currentItemId != item.id else { return }
         currentItemId = item.id
         currentItem = item
+        largePreview = nil
 
         hostingView?.rootView = makeContent(item: item, initialPreview: nil)
         resizeToFitContent(for: item)
@@ -550,6 +577,8 @@ class PreviewWindow: NSPanel {
 
         hostingView?.rootView = AnyView(EmptyView())
         hostingView = nil
+        miniPreview = nil
+        largePreview = nil
         self.contentView = nil
 
         super.close()

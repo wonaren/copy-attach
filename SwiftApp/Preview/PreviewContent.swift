@@ -40,6 +40,7 @@ struct PreviewContent: View {
     private let onClose: (() -> Void)?
     private let onPin: (() -> Void)?
     private let onImageLoaded: ((DecodedImage) -> Void)?
+    private let onFullImageLoaded: ((DecodedImage) -> Void)?
     private let showsZoomHint: Bool
     private let hoverState: PreviewHoverState?
     private let dismissState: PreviewDismissState?
@@ -62,6 +63,7 @@ struct PreviewContent: View {
          onClose: (() -> Void)? = nil,
          onPin: (() -> Void)? = nil,
          onImageLoaded: ((DecodedImage) -> Void)? = nil,
+         onFullImageLoaded: ((DecodedImage) -> Void)? = nil,
          showsZoomHint: Bool = false,
          hoverState: PreviewHoverState? = nil,
          dismissState: PreviewDismissState? = nil,
@@ -76,6 +78,7 @@ struct PreviewContent: View {
                   onClose: onClose,
                   onPin: onPin,
                   onImageLoaded: onImageLoaded,
+                  onFullImageLoaded: onFullImageLoaded,
                   showsZoomHint: showsZoomHint,
                   hoverState: hoverState,
                   dismissState: dismissState,
@@ -99,6 +102,7 @@ struct PreviewContent: View {
                   onClose: nil,
                   onPin: nil,
                   onImageLoaded: onImageLoaded,
+                  onFullImageLoaded: nil,
                   showsZoomHint: showsZoomHint,
                   hoverState: hoverState,
                   dismissState: dismissState,
@@ -115,6 +119,7 @@ struct PreviewContent: View {
                  onClose: (() -> Void)?,
                  onPin: (() -> Void)?,
                  onImageLoaded: ((DecodedImage) -> Void)?,
+                 onFullImageLoaded: ((DecodedImage) -> Void)?,
                  showsZoomHint: Bool,
                  hoverState: PreviewHoverState?,
                  dismissState: PreviewDismissState?,
@@ -129,6 +134,7 @@ struct PreviewContent: View {
         self.onClose = onClose
         self.onPin = onPin
         self.onImageLoaded = onImageLoaded
+        self.onFullImageLoaded = onFullImageLoaded
         self.showsZoomHint = showsZoomHint
         self.hoverState = hoverState
         self.dismissState = dismissState
@@ -413,6 +419,7 @@ struct PreviewContent: View {
         decoded = newImage
         imageDbId = currentDbId
         onImageLoaded?(newImage)
+        onFullImageLoaded?(newImage)
     }
 
     private func loadImage(dbId: Int) async {
