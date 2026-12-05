@@ -102,10 +102,16 @@ final class PinDock {
 
     func remove(_ pin: PinWindow) {
         guard let index = entries.firstIndex(where: { $0.pin === pin }) else { return }
-        entries.remove(at: index)
+        let removed = entries.remove(at: index)
         if entries.isEmpty {
             scale = 1
             return
+        }
+        if index > 0, index < entries.count {
+            let shift = removed.pin.miniSize.height * scale + Self.gap
+            for i in index..<entries.count {
+                entries[i].centerY += shift
+            }
         }
         recomputeScale()
         settleAndRelayout(animated: true)

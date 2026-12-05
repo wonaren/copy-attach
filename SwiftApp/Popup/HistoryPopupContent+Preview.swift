@@ -53,87 +53,46 @@ extension HistoryPopupContent {
         }
 
         if showPreview, let preview = popupWindow?.previewPanel, preview.itemId == item.id {
-            showPreview = false
-            popupWindow?.previewPanel = nil
-            OnboardingGuide.shared.refreshSpotlight()
             let handoff = preview.largePinHandoff()
             if let decoded = handoff.decoded {
                 PinWindow.pin(image: decoded, item: item, from: handoff.imageRect, targetCenter: nil)
-                DispatchQueue.main.async {
-                    preview.orderOut(nil)
-                    preview.close()
-                }
                 if let popup = popupWindow { popup.closeWithAnimation() } else { onClose() }
                 return true
             }
-            pinImageAsync(item: item, dbId: dbId, width: width, height: height,
-                          handoffWindow: preview, keepWindowSize: true)
+            pinImageAsync(item: item, dbId: dbId, width: width, height: height, source: preview)
             return true
         }
 
         if let mini = popupWindow?.hoverPreviewPanel, mini.itemId == item.id {
-            detachHoverPreviewForHandoff()
-            pinImageAsync(item: item, dbId: dbId, width: width, height: height,
-                          handoffWindow: mini, keepWindowSize: false)
+            pinImageAsync(item: item, dbId: dbId, width: width, height: height, source: mini)
             return true
         }
 
         closePreview()
-        pinImageAsync(item: item, dbId: dbId, width: width, height: height,
-                      handoffWindow: nil, keepWindowSize: false)
+        pinImageAsync(item: item, dbId: dbId, width: width, height: height)
         return true
     }
 
-    private func detachHoverPreviewForHandoff() {
-        cancelPendingHoverPreview()
-        hoverPreviewHideTask?.cancel()
-        hoverPreviewHideTask = nil
-        sidePreviewAutoHideTask?.cancel()
-        sidePreviewAutoHideTask = nil
-        hoverPreviewEntryId = nil
-        hoverPreviewItem = nil
-        hoverPreviewSource = nil
-        keyboardPreviewTargetId = nil
-        popupWindow?.hoverPreviewPanel = nil
-        OnboardingGuide.shared.refreshSpotlight()
-    }
-
     private func pinImageAsync(item: ClipboardItem, dbId: Int, width: Int, height: Int,
-                               handoffWindow: PreviewWindow?, keepWindowSize: Bool) {
-        let screen = handoffWindow?.screen ?? popupWindow?.screen ?? NSScreen.main
+                               source: PreviewWindow? = nil) {
+        let screen = source?.screen ?? popupWindow?.screen ?? NSScreen.main
         let budget = ImageDecode.previewBudget(width: width, height: height,
                                                screenSize: screen?.frame.size ?? CGSize(width: 1440, height: 900),
                                                scale: screen?.backingScaleFactor ?? 2)
         let center = popupWindow.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? NSEvent.mouseLocation
+        let startFrame = source.map { $0.presentation == .large ? $0.largeImageScreenRect() : $0.frame }
+        let targetCenter = source?.presentation == .mini ? center : nil
         let session = popupWindow?.closeSessionGeneration
-        if pinPreviewSessionToken == nil {
-            pinPreviewSessionToken = ImageDecode.beginPreviewSession()
-        }
-        let token = pinPreviewSessionToken
+        let token = ImageDecode.beginPreviewSession()
         Task { @MainActor in
-            defer {
-                if let handoffWindow {
-                    DispatchQueue.main.async {
-                        handoffWindow.orderOut(nil)
-                        handoffWindow.close()
-                    }
-                }
-                if let token {
-                    ImageDecode.endPreviewSession(token)
-                }
-                if pinPreviewSessionToken == token {
-                    pinPreviewSessionToken = nil
-                }
-            }
+            defer { ImageDecode.endPreviewSession(token) }
             guard let decoded = await ImageDecode.previewImageAsync(dbId: dbId, sourceWidth: width,
                                                                     sourceHeight: height, maxPixel: budget) else {
                 showToast("图片加载失败，请重试", icon: "exclamationmark.triangle.fill")
                 return
             }
-            if let handoffWindow {
-                let startFrame = keepWindowSize ? handoffWindow.largeImageScreenRect() : handoffWindow.frame
-                PinWindow.pin(image: decoded, item: item, from: startFrame,
-                              targetCenter: keepWindowSize ? nil : center)
+            if let startFrame {
+                PinWindow.pin(image: decoded, item: item, from: startFrame, targetCenter: targetCenter)
             } else {
                 PinWindow.pin(image: decoded, item: item, center: center)
             }

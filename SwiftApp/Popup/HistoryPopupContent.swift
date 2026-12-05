@@ -123,7 +123,6 @@ struct HistoryPopupContent: View {
     @State var pinDragDecodeTask: Task<DecodedImage?, Never>?
     @State var pinDragMini: PreviewWindow?
     @State var pinDragItem: ClipboardItem?
-    @State var pinPreviewSessionToken: UUID?
     @State private var isControlPressed: Bool = false
     @State private var isCommandPressed: Bool = false
     @State private var isRightCommandPressed: Bool = false

@@ -92,6 +92,8 @@ struct FilterTabStrip: View {
     @Binding var order: [FilterMode]
     @Binding var hidden: Set<FilterMode>
     let selected: FilterMode
+    var chipHorizontalPadding: CGFloat = 10
+    var chipSpacing: CGFloat = 8
     let onSelect: (FilterMode) -> Void
 
     @Environment(\.appTheme) private var theme
@@ -108,14 +110,13 @@ struct FilterTabStrip: View {
 
     private static let space = "filterTabStrip"
     private static let pillID = "activeFilterPill"
-    private static let spacing: CGFloat = 8
     private static let cornerRadius: CGFloat = 6
     private static let liftScale: CGFloat = 1.06
     private static let pressScale: CGFloat = 0.94
     private static let dragThreshold: CGFloat = 3
 
     var body: some View {
-        HStack(spacing: Self.spacing) {
+        HStack(spacing: chipSpacing) {
             ForEach(visibleOrder, id: \.self) { mode in
                 chip(mode)
                     .offset(x: offset(for: mode))
@@ -176,7 +177,7 @@ struct FilterTabStrip: View {
                              ? Color(nsColor: .controlAccentColor)
                              : theme.popupFilterTabInactive)
             .scaleEffect(isSelected ? ReduceMotion.scale(1.06) : 1.0)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, chipHorizontalPadding)
             .padding(.vertical, 4)
             .background {
                 chipBackground(isSelected: isSelected, isLifted: isLifted, isHovered: isHovered)

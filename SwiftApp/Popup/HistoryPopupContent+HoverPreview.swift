@@ -315,21 +315,21 @@ extension HistoryPopupContent {
         hoverPreviewSource = nil
         keyboardPreviewTargetId = nil
         popup.hoverPreviewPanel = nil
-        if pinPreviewSessionToken == nil {
-            pinPreviewSessionToken = ImageDecode.beginPreviewSession()
-        }
+        let token = ImageDecode.beginPreviewSession()
         let miniScreen = mini.screen ?? NSScreen.main
         let budget = ImageDecode.previewBudget(width: width, height: height,
                                                screenSize: miniScreen?.frame.size ?? CGSize(width: 1440, height: 900),
                                                scale: miniScreen?.backingScaleFactor ?? 2)
         pinDragDecodeTask?.cancel()
-        pinDragDecodeTask = Task { @MainActor in
-            await ImageDecode.previewImageAsync(dbId: dbId, sourceWidth: width,
-                                                sourceHeight: height, maxPixel: budget)
+        let decodeTask = Task { @MainActor in
+            defer { ImageDecode.endPreviewSession(token) }
+            return await ImageDecode.previewImageAsync(dbId: dbId, sourceWidth: width,
+                                                       sourceHeight: height, maxPixel: budget)
         }
+        pinDragDecodeTask = decodeTask
         popup.closeWithAnimation()
         Task { @MainActor in
-            guard let decoded = await pinDragDecodeTask?.value ?? nil,
+            guard let decoded = await decodeTask.value,
                   pinDragMini === mini, mini.isPinDragActive else { return }
             let screen = mini.screen ?? NSScreen.main
             let size = PinWindow.naturalSize(image: decoded, screen: screen)
@@ -339,13 +339,12 @@ extension HistoryPopupContent {
 
     func finishPinDrag(at point: NSPoint) {
         guard let item = pinDragItem, item.isImage, let mini = pinDragMini else {
+            pinDragDecodeTask?.cancel()
             pinDragDecodeTask = nil
             return
         }
         let decodeTask = pinDragDecodeTask
         pinDragDecodeTask = nil
-        let sessionToken = pinPreviewSessionToken
-        pinPreviewSessionToken = nil
         pinDragItem = nil
         pinDragMini = nil
         let morphing = mini.didPinMorph
@@ -355,9 +354,6 @@ extension HistoryPopupContent {
                 DispatchQueue.main.async {
                     mini.orderOut(nil)
                     mini.close()
-                }
-                if let sessionToken {
-                    ImageDecode.endPreviewSession(sessionToken)
                 }
             }
             let flat: DecodedImage? = await decodeTask?.value ?? nil

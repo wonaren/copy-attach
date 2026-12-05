@@ -2,29 +2,25 @@ import AppKit
 import Carbon
 import CoreGraphics
 
-struct PinHitTarget: Sendable {
-    let windowNumber: Int
-    let frame: NSRect
-}
-
 final class PinPinchEventTap: @unchecked Sendable {
     static let shared = PinPinchEventTap()
 
     private struct PendingUpdate {
-        var windowNumber: Int
-        var began: Bool
+        let windowNumber: Int
+        let began: Bool
         var scaleFactor: CGFloat
         var ended: Bool
-        var screenPoint: NSPoint
+        let screenPoint: NSPoint
     }
 
     private let lock = NSLock()
-    private var targetsStorage: [PinHitTarget] = []
+    private var targetsStorage: Set<Int> = []
     private var excludedWindowsStorage: Set<Int> = []
     private var activeWindowNumber: Int?
     private var ignoringGesture = false
-    private var pendingUpdate: PendingUpdate?
+    private var pendingUpdates: [PendingUpdate] = []
     private var drainScheduled = false
+    private var secureInputRetryScheduled = false
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -40,19 +36,18 @@ final class PinPinchEventTap: @unchecked Sendable {
         lock.withLock { eventTap != nil && wanted }
     }
 
-    func updateTargets(_ targets: [PinHitTarget], excludedWindowNumbers: Set<Int>) {
-        let shouldEnable = !targets.isEmpty
+    func updateTargets(_ targets: Set<Int>, excludedWindowNumbers: Set<Int>) {
         let wasWanted: Bool = lock.withLock {
             targetsStorage = targets
             excludedWindowsStorage = excludedWindowNumbers
-            if let active = activeWindowNumber, !targets.contains(where: { $0.windowNumber == active }) {
-                activeWindowNumber = nil
-                pendingUpdate = nil
+            if let active = activeWindowNumber, !targets.contains(active) {
+                interruptGestureLocked()
+                ignoringGesture = true
             }
             return wanted
         }
 
-        if shouldEnable {
+        if !targets.isEmpty {
             if !wasWanted {
                 start()
             }
@@ -67,9 +62,7 @@ final class PinPinchEventTap: @unchecked Sendable {
                 activeWindowNumber = nil
                 ignoringGesture = true
             }
-            if pendingUpdate?.windowNumber == windowNumber {
-                pendingUpdate = nil
-            }
+            pendingUpdates.removeAll { $0.windowNumber == windowNumber }
         }
     }
 
@@ -80,7 +73,7 @@ final class PinPinchEventTap: @unchecked Sendable {
             excludedWindowsStorage = []
             activeWindowNumber = nil
             ignoringGesture = false
-            pendingUpdate = nil
+            pendingUpdates.removeAll()
             let t = eventTap
             let s = runLoopSource
             eventTap = nil
@@ -99,7 +92,7 @@ final class PinPinchEventTap: @unchecked Sendable {
 
     @discardableResult
     private func start() -> Bool {
-        if let tap = lock.withLock({ eventTap }) {
+        if lock.withLock({ eventTap != nil }) {
             let newlyWanted = lock.withLock { () -> Bool in
                 defer { wanted = true }
                 return !wanted
@@ -108,7 +101,7 @@ final class PinPinchEventTap: @unchecked Sendable {
                 beginActivity()
                 debugLog("PinPinchEventTap: enabled")
             }
-            CGEvent.tapEnable(tap: tap, enable: true)
+            applyEnabledState()
             return true
         }
 
@@ -167,28 +160,24 @@ final class PinPinchEventTap: @unchecked Sendable {
     }
 
     private func disable() {
-        let tap = lock.withLock { () -> CFMachPort? in
-            guard wanted else { return nil }
+        lock.withLock {
             wanted = false
-            activeWindowNumber = nil
-            ignoringGesture = false
-            pendingUpdate = nil
-            return eventTap
+            interruptGestureLocked()
+            if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: false) }
         }
-        guard let tap else { return }
-        CGEvent.tapEnable(tap: tap, enable: false)
         endActivity()
         debugLog("PinPinchEventTap: disabled")
     }
 
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout {
-            debugLog("PinPinchEventTap: re-enabled after timeout")
-            applyEnabledState()
-            return Unmanaged.passUnretained(event)
-        }
-        if type == .tapDisabledByUserInput {
-            scheduleReenableAfterSecureInput()
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            lock.withLock { interruptGestureLocked() }
+            if type == .tapDisabledByTimeout {
+                debugLog("PinPinchEventTap: interrupted by timeout")
+                applyEnabledState()
+            } else {
+                scheduleReenableAfterSecureInput()
+            }
             return Unmanaged.passUnretained(event)
         }
 
@@ -206,9 +195,8 @@ final class PinPinchEventTap: @unchecked Sendable {
         let screenPoint = NSPoint(x: quartzPoint.x, y: primaryHeight - quartzPoint.y)
 
         var targetWindow: Int?
-        var shouldStart = false
         var isBegan = false
-        var snapshot: [PinHitTarget] = []
+        var snapshot: Set<Int> = []
         var excluded: Set<Int> = []
 
         lock.lock()
@@ -217,109 +205,86 @@ final class PinPinchEventTap: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
         if phase == .began {
-            activeWindowNumber = nil
-            ignoringGesture = false
-            shouldStart = true
+            interruptGestureLocked()
             isBegan = true
             snapshot = targetsStorage
             excluded = excludedWindowsStorage
         } else if let active = activeWindowNumber {
             targetWindow = active
         } else if !ignoringGesture, phase == .changed || phase == [] {
-            shouldStart = true
             isBegan = true
             snapshot = targetsStorage
             excluded = excludedWindowsStorage
         }
         lock.unlock()
 
-        if shouldStart {
-            if let hit = Self.hitTestTopmostPin(at: quartzPoint, screenPoint: screenPoint,
-                                                targets: snapshot, excludedWindows: excluded) {
-                lock.lock()
-                activeWindowNumber = hit
-                lock.unlock()
-                targetWindow = hit
-            } else {
-                if phase == .began {
-                    lock.lock()
-                    ignoringGesture = true
-                    lock.unlock()
-                }
-                return Unmanaged.passUnretained(event)
-            }
-        }
-
-        guard let winNum = targetWindow else {
-            if phase == .ended || phase == .cancelled {
-                lock.lock()
-                ignoringGesture = false
-                lock.unlock()
-            }
-            return Unmanaged.passUnretained(event)
+        if isBegan {
+            targetWindow = Self.hitTestTopmostPin(at: quartzPoint, targets: snapshot, excludedWindows: excluded)
         }
 
         let isEnded = phase == .ended || phase == .cancelled
         let step = max(0.2, 1.0 + nsEvent.magnification)
-        var needSchedule = false
-
-        lock.lock()
-        if isEnded {
-            activeWindowNumber = nil
-            ignoringGesture = false
-        }
-        if var existing = pendingUpdate, existing.windowNumber == winNum, !(existing.ended && isBegan) {
-            existing.began = existing.began || isBegan
-            existing.scaleFactor *= step
-            existing.ended = existing.ended || isEnded
-            if isBegan {
-                existing.screenPoint = screenPoint
+        return lock.withLock {
+            guard wanted else { return Unmanaged.passUnretained(event) }
+            guard let winNum = targetWindow, targetsStorage.contains(winNum),
+                  isBegan ? !ignoringGesture : activeWindowNumber == winNum else {
+                if isEnded { ignoringGesture = false }
+                if phase == .began { ignoringGesture = true }
+                return Unmanaged.passUnretained(event)
             }
-            pendingUpdate = existing
-        } else {
-            pendingUpdate = PendingUpdate(
-                windowNumber: winNum,
-                began: isBegan,
-                scaleFactor: step,
-                ended: isEnded,
-                screenPoint: screenPoint
-            )
-        }
-        if !drainScheduled {
-            drainScheduled = true
-            needSchedule = true
-        }
-        lock.unlock()
-
-        if needSchedule {
-            DispatchQueue.main.async { [self] in
-                drainPendingOnMain()
+            activeWindowNumber = isEnded ? nil : winNum
+            if isEnded { ignoringGesture = false }
+            if !isBegan, let last = pendingUpdates.indices.last,
+               pendingUpdates[last].windowNumber == winNum, !pendingUpdates[last].ended {
+                pendingUpdates[last].scaleFactor *= step
+                pendingUpdates[last].ended = isEnded
+            } else {
+                pendingUpdates.append(PendingUpdate(windowNumber: winNum, began: isBegan, scaleFactor: step,
+                                                    ended: isEnded, screenPoint: screenPoint))
             }
+            scheduleDrainLocked()
+            return nil
         }
+    }
 
-        return nil
+    private func interruptGestureLocked() {
+        ignoringGesture = false
+        guard let windowNumber = activeWindowNumber else { return }
+        activeWindowNumber = nil
+        if let last = pendingUpdates.last, last.windowNumber == windowNumber, !last.ended {
+            pendingUpdates.removeLast()
+        }
+        pendingUpdates.append(PendingUpdate(windowNumber: windowNumber, began: false, scaleFactor: 1,
+                                            ended: true, screenPoint: .zero))
+        scheduleDrainLocked()
+    }
+
+    private func scheduleDrainLocked() {
+        guard !drainScheduled else { return }
+        drainScheduled = true
+        DispatchQueue.main.async { [self] in drainPendingOnMain() }
     }
 
     @MainActor
     private func drainPendingOnMain() {
-        let update: PendingUpdate? = lock.withLock {
+        let updates = lock.withLock {
             drainScheduled = false
-            let u = pendingUpdate
-            pendingUpdate = nil
-            return u
+            let updates = pendingUpdates
+            pendingUpdates = []
+            return updates
         }
-        guard let update else { return }
-        onPinch?(update.windowNumber, update.began, update.scaleFactor, update.ended, update.screenPoint)
+        for update in updates {
+            onPinch?(update.windowNumber, update.began, update.scaleFactor, update.ended, update.screenPoint)
+        }
     }
 
-    private static func hitTestTopmostPin(at quartzPoint: CGPoint, screenPoint: NSPoint,
-                                          targets: [PinHitTarget], excludedWindows: Set<Int>) -> Int? {
-        let candidates = targets.filter { $0.frame.contains(screenPoint) }
-        guard !candidates.isEmpty else { return nil }
-        let candidateSet = Set(candidates.map(\.windowNumber))
+    private static func hitTestTopmostPin(at quartzPoint: CGPoint, targets: Set<Int>,
+                                          excludedWindows: Set<Int>) -> Int? {
+        guard !targets.isEmpty else { return nil }
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] else {
-            return candidates.first?.windowNumber
+            errorLog("PinPinchEventTap: could not read on-screen windows")
+            return nil
         }
         let floatingLayer = Int(CGWindowLevelForKey(.floatingWindow))
         let dockLayer = Int(CGWindowLevelForKey(.dockWindow))
@@ -328,9 +293,6 @@ final class PinPinchEventTap: @unchecked Sendable {
 
         for info in list {
             guard let winNum = info[kCGWindowNumber as String] as? Int else { continue }
-            if candidateSet.contains(winNum) {
-                return winNum
-            }
             let layer = info[kCGWindowLayer as String] as? Int ?? 0
             if layer < floatingLayer {
                 return nil
@@ -347,26 +309,31 @@ final class PinPinchEventTap: @unchecked Sendable {
             guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict),
                   bounds.contains(quartzPoint) else { continue }
-            return nil
+            return targets.contains(winNum) ? winNum : nil
         }
         return nil
     }
 
     private func applyEnabledState() {
-        let (tap, enabled) = lock.withLock { (eventTap, wanted) }
-        guard let tap else { return }
-        CGEvent.tapEnable(tap: tap, enable: enabled)
+        let waitForSecureInput = lock.withLock {
+            guard let eventTap else { return false }
+            let wait = wanted && IsSecureEventInputEnabled()
+            CGEvent.tapEnable(tap: eventTap, enable: wanted && !wait)
+            return wait
+        }
+        if waitForSecureInput { scheduleReenableAfterSecureInput() }
     }
 
     private func scheduleReenableAfterSecureInput() {
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, self.lock.withLock({ self.wanted }) else { return }
-            if IsSecureEventInputEnabled() {
-                self.scheduleReenableAfterSecureInput()
-            } else {
-                self.applyEnabledState()
-                debugLog("PinPinchEventTap: re-enabled after secure input ended")
-            }
+        let scheduled = lock.withLock {
+            guard wanted, !secureInputRetryScheduled else { return false }
+            secureInputRetryScheduled = true
+            return true
+        }
+        guard scheduled else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [self] in
+            lock.withLock { secureInputRetryScheduled = false }
+            applyEnabledState()
         }
     }
 

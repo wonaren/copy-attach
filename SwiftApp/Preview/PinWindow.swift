@@ -158,7 +158,7 @@ final class PinWindow: NSPanel {
     private var dockAnchor: NSPoint = .zero
     private var hoverMonitor: Task<Void, Never>?
     private var dragAnchor: NSPoint = .zero
-    private var dragScreen: NSScreen?
+    private var dragSpringTarget: NSRect?
     private var isDragging = false
     private var isLeavingDock = false
     private var dockDragStartedPeeked = false
@@ -222,10 +222,10 @@ final class PinWindow: NSPanel {
             guard let pin = open.first(where: { $0.windowNumber == windowNumber }) else { return }
             pin.handlePinch(began: began, scaleFactor: scaleFactor, ended: ended, at: screenPoint)
         }
-        let targets = open.compactMap { pin -> PinHitTarget? in
+        let targets = Set(open.compactMap { pin -> Int? in
             guard pin.mode == .floating, !pin.isDragging, !pin.ignoresMouseEvents else { return nil }
-            return PinHitTarget(windowNumber: pin.windowNumber, frame: pin.frame)
-        }
+            return pin.windowNumber
+        })
         let excluded = Set(NSApp.windows.compactMap { $0.ignoresMouseEvents ? $0.windowNumber : nil })
         PinPinchEventTap.shared.updateTargets(targets, excludedWindowNumbers: excluded)
     }
@@ -293,8 +293,12 @@ final class PinWindow: NSPanel {
     }
 
     func restoreAfterCancelledDrag() {
+        if let dock {
+            dock.commitMove(self, to: frame.midY)
+            animateFrame(to: mode == .peeked ? dock.peekFrame(for: self) : dock.earFrame(for: self), duration: 0.14)
+        }
         ignoresMouseEvents = false
-        Self.syncPinchTap()
+        cancelDrag()
         let duration = ReduceMotion.duration(0.15)
         guard duration > 0 else {
             alphaValue = 1
@@ -347,6 +351,7 @@ final class PinWindow: NSPanel {
 
     func beginDrag(at point: NSPoint) {
         cancelPinch()
+        dragSpringTarget = springTarget
         stopSpring()
         isDragging = true
         isLeavingDock = mode != .floating
@@ -354,10 +359,9 @@ final class PinWindow: NSPanel {
         dockDragYOffset = frame.midY - point.y
         dockPeakEdgeX = point.x
         undockRampOffset = 0
-        dragFullSize = mode == .floating ? frame.size : restoreFrame.size
+        dragFullSize = mode == .floating ? (dragSpringTarget ?? frame).size : restoreFrame.size
         dragAnchor = NSPoint(x: (point.x - frame.minX) / max(frame.width, 1),
                              y: (point.y - frame.minY) / max(frame.height, 1))
-        dragScreen = Self.screen(containing: point)
         if isLeavingDock {
             orderFrontRegardless()
             dock?.collapsePeers(except: self)
@@ -367,12 +371,18 @@ final class PinWindow: NSPanel {
 
     func cancelDrag() {
         isDragging = false
+        isLeavingDock = false
         undockRampOffset = 0
+        if let target = dragSpringTarget {
+            dragSpringTarget = nil
+            animateFrame(to: target, duration: 0.18)
+        }
         Self.syncPinchTap()
     }
 
     func drag(to point: NSPoint) {
-        dragScreen = Self.screen(containing: point)
+        dragSpringTarget = nil
+        if springLink != nil { stopSpring() }
         if isLeavingDock, let dock, !dock.members.isEmpty {
             let visible = dock.screen.visibleFrame
             let inwardPull: CGFloat
@@ -439,9 +449,8 @@ final class PinWindow: NSPanel {
                           y: point.y - dragAnchor.y * dragFullSize.height,
                           width: dragFullSize.width,
                           height: dragFullSize.height)
-        let targetEdge = nearestEdge(to: point)
-        if nearestEdgeDistance(to: point) <= Self.dockEdgeDistance, canDockAtEdge(targetEdge) {
-            dock(to: targetEdge, restoring: full, pointer: point)
+        if nearestEdgeDistance(to: point) <= Self.dockEdgeDistance {
+            dock(to: nearestEdge(to: point), restoring: full, pointer: point)
         } else {
             mode = .floating
             peekArmed = true
@@ -472,7 +481,7 @@ final class PinWindow: NSPanel {
     }
 
     private func nearestEdgeDistance(to point: NSPoint) -> CGFloat {
-        guard let screen = dragScreen ?? hostScreen ?? NSScreen.main else { return .infinity }
+        guard let screen = Self.screen(containing: point) else { return .infinity }
         let visible = screen.visibleFrame
         let leftDist = Self.isSharedEdge(.left, on: screen) ? CGFloat.infinity : max(0, point.x - visible.minX)
         let rightDist = Self.isSharedEdge(.right, on: screen) ? CGFloat.infinity : max(0, visible.maxX - point.x)
@@ -486,7 +495,7 @@ final class PinWindow: NSPanel {
     }
 
     private func nearestEdge(to point: NSPoint) -> Edge {
-        guard let screen = dragScreen ?? hostScreen ?? NSScreen.main else { return .right }
+        guard let screen = Self.screen(containing: point) else { return .right }
         let visible = screen.visibleFrame
         let leftDist = Self.isSharedEdge(.left, on: screen) ? CGFloat.infinity : max(0, point.x - visible.minX)
         let rightDist = Self.isSharedEdge(.right, on: screen) ? CGFloat.infinity : max(0, visible.maxX - point.x)
@@ -507,15 +516,11 @@ final class PinWindow: NSPanel {
         return false
     }
 
-    private func canDockAtEdge(_ edge: Edge) -> Bool {
-        guard let screen = dragScreen ?? hostScreen ?? NSScreen.main else { return true }
-        return !Self.isSharedEdge(edge, on: screen)
-    }
-
     func dock(to newEdge: Edge, restoring: NSRect, pointer: NSPoint) {
-        let targetScreen = dragScreen ?? Self.screen(containing: pointer)
-            ?? Self.screen(containing: NSPoint(x: restoring.midX, y: restoring.midY))
-            ?? NSScreen.main ?? NSScreen.screens[0]
+        guard let targetScreen = Self.screen(containing: pointer) else {
+            errorLog("Pin: no screen available for docking")
+            return
+        }
         if Self.isSharedEdge(newEdge, on: targetScreen) { return }
         let anchorY = (springTarget ?? frame).midY
         cancelPinch()
@@ -665,7 +670,6 @@ final class PinWindow: NSPanel {
             return
         }
         if springLink == nil, target == frame {
-            Self.syncPinchTap()
             completion?()
             return
         }
@@ -728,7 +732,6 @@ final class PinWindow: NSPanel {
             if sizeChanged {
                 invalidateShadow()
             }
-            Self.syncPinchTap()
             completion?()
             return
         }
@@ -758,7 +761,6 @@ final class PinWindow: NSPanel {
         if sizeChanged {
             invalidateShadow()
         }
-        Self.syncPinchTap()
     }
 
     func handlePinch(began: Bool, scaleFactor: CGFloat, ended: Bool, at screenPoint: NSPoint) {
@@ -790,8 +792,8 @@ final class PinWindow: NSPanel {
             let maxSide = screenFrame.width * 3
             let baseShort = max(min(session.baseSize.width, session.baseSize.height), 1)
             let baseLong = max(max(session.baseSize.width, session.baseSize.height), 1)
-            let minScale = minSide / baseShort
-            let maxScale = max(minScale, maxSide / baseLong)
+            let minScale = min(1, minSide / baseShort)
+            let maxScale = max(1, maxSide / baseLong)
             session.scale = min(max(session.scale * scaleFactor, minScale), maxScale)
             pinchSession = session
             let targetWidth = session.baseSize.width * session.scale
@@ -805,13 +807,11 @@ final class PinWindow: NSPanel {
             let target = clampVisibleDuringZoom(raw)
             setFrame(target, display: true)
             invalidateShadow()
-            Self.syncPinchTap()
         }
         if ended {
             pinchSession = nil
             restoreFrame = frame
             invalidateShadow()
-            Self.syncPinchTap()
         }
     }
 
@@ -853,7 +853,6 @@ final class PinWindow: NSPanel {
             stopSpring()
             setFrame(target, display: true)
             invalidateShadow()
-            Self.syncPinchTap()
         }
     }
 
@@ -1031,14 +1030,16 @@ private final class PinView: SquircleMaskView, NSDraggingSource {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let pin else { return }
-        if !didMove { pin.cancelDrag() }
-        if didMove, !draggingOut {
+        guard !draggingOut, let pin else { return }
+        if didMove {
             pin.endDrag(at: screenPoint(event))
-        } else if !didMove, event.clickCount == 2 {
-            pin.destroy()
-        } else if !didMove, pin.isDocked {
-            pin.expand()
+        } else {
+            pin.cancelDrag()
+            if event.clickCount == 2 {
+                pin.destroy()
+            } else if pin.isDocked {
+                pin.expand()
+            }
         }
     }
 
@@ -1048,7 +1049,6 @@ private final class PinView: SquircleMaskView, NSDraggingSource {
             url = try materializeDragFile()
         } catch {
             errorLog("Pin: failed to materialize drag image for entry \(item.id): \(error)")
-            pin?.cancelDrag()
             return
         }
         draggingOut = true

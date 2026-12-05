@@ -38,23 +38,23 @@ private final class DecodeProbe: @unchecked Sendable {
 
 private let probe = DecodeProbe()
 
-func clipboard_decode_preview_by_db_id(_ id: Int64, _ maxPixel: Int32,
-                                      _ length: UnsafeMutablePointer<Int32>,
-                                      _ width: UnsafeMutablePointer<Int32>,
-                                      _ height: UnsafeMutablePointer<Int32>,
-                                      _ isGif: UnsafeMutablePointer<Int32>) -> UnsafeMutableRawPointer? {
+func clipboard_preview_dims(_ width: Int32, _ height: Int32, _ maxPixel: Int32,
+                            _ outWidth: UnsafeMutablePointer<Int32>,
+                            _ outHeight: UnsafeMutablePointer<Int32>) -> Int32 {
+    outWidth.pointee = width
+    outHeight.pointee = height
+    return 1
+}
+
+func clipboard_decode_preview_into(_ id: Int64, _ maxPixel: Int32,
+                                   _ pixels: UnsafeMutablePointer<UInt8>, _ count: Int32, _ stride: Int32,
+                                   _ width: UnsafeMutablePointer<Int32>, _ height: UnsafeMutablePointer<Int32>,
+                                   _ isGif: UnsafeMutablePointer<Int32>) -> Int32 {
     probe.decode(id)
-    length.pointee = 4
     width.pointee = 1
     height.pointee = 1
     isGif.pointee = 0
-    let ptr = UnsafeMutableRawPointer.allocate(byteCount: 4, alignment: 16)
-    ptr.initializeMemory(as: UInt8.self, repeating: 255, count: 4)
-    return ptr
-}
-
-func clipboard_preview_buffer_release(_ ptr: UnsafeMutableRawPointer, _ length: Int32) {
-    ptr.deallocate()
+    return 1
 }
 
 enum ClipboardBackend {
@@ -65,28 +65,34 @@ enum ClipboardBackend {
 struct PreviewSessionTest {
     @MainActor
     static func load(_ id: Int) async -> DecodedImage? {
-        await ImageDecode.previewImageAsync(dbId: id, maxPixel: 800)
+        await ImageDecode.previewImageAsync(dbId: id, sourceWidth: 1, sourceHeight: 1, maxPixel: 800)
     }
 
     @MainActor
     static func main() async {
         for round in 0..<8 {
             let id = 100 + round * 10
-            ImageDecode.beginPreviewSession()
-            let first = await load(id)
+            let pin = ImageDecode.beginPreviewSession()
+            let drag = ImageDecode.beginPreviewSession()
+            probe.block(Int64(id))
+            let pending = Task { await load(id) }
+            await probe.waitForStart()
+            ImageDecode.endPreviewSession(drag)
+            probe.finish.signal()
+            let first = await pending.value
             let cached = await load(id)
             precondition(first != nil && first === cached)
             precondition(probe.count(Int64(id)) == 1)
-            ImageDecode.endPreviewSession()
+            ImageDecode.endPreviewSession(pin)
             let closed = await load(id)
             precondition(closed == nil && probe.count(Int64(id)) == 1)
-            ImageDecode.beginPreviewSession()
+            let reopenedSession = ImageDecode.beginPreviewSession()
             let reopened = await load(id)
             precondition(reopened != nil && reopened !== first)
             precondition(probe.count(Int64(id)) == 2)
-            ImageDecode.endPreviewSession()
+            ImageDecode.endPreviewSession(reopenedSession)
 
-            ImageDecode.beginPreviewSession()
+            let oldSession = ImageDecode.beginPreviewSession()
             probe.block(Int64(id + 1), Int64(id + 2))
             let oldA = Task { await load(id + 1) }
             let oldB = Task { await load(id + 2) }
@@ -98,8 +104,8 @@ struct PreviewSessionTest {
                 return await load(id + 3)
             }
             while !queuedStarted { await Task.yield() }
-            ImageDecode.endPreviewSession()
-            ImageDecode.beginPreviewSession()
+            ImageDecode.endPreviewSession(oldSession)
+            let currentSession = ImageDecode.beginPreviewSession()
             probe.finish.signal()
             probe.finish.signal()
             let staleA = await oldA.value
@@ -109,9 +115,9 @@ struct PreviewSessionTest {
             precondition(probe.count(Int64(id + 3)) == 0)
             let current = await load(id + 1)
             precondition(current != nil && probe.count(Int64(id + 1)) == 2)
-            ImageDecode.endPreviewSession()
+            ImageDecode.endPreviewSession(currentSession)
 
-            ImageDecode.beginPreviewSession()
+            let cancelSession = ImageDecode.beginPreviewSession()
             probe.block(Int64(id + 4))
             let cancelled = Task { await load(id + 4) }
             await probe.waitForStart()
@@ -121,8 +127,8 @@ struct PreviewSessionTest {
             precondition(discarded == nil)
             let retried = await load(id + 4)
             precondition(retried != nil && probe.count(Int64(id + 4)) == 2)
-            ImageDecode.endPreviewSession()
+            ImageDecode.endPreviewSession(cancelSession)
         }
-        print("PASS: 8 rounds of session eviction, stale completion, queued work and cancellation")
+        print("PASS: 8 rounds of overlapping owners, session eviction, stale completion and cancellation")
     }
 }
