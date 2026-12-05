@@ -50,13 +50,15 @@ class HistoryPopupWindow: NSPanel {
         UserDefaults.standard.object(forKey: caretAnchoredDefaultsKey) as? Bool ?? false
     }
 
-    private static let caretAnchorGap: CGFloat = 10
+    private static let caretAnchorGap: CGFloat = 18
 
     private static let preferredSize = NSSize(width: 500, height: 720)
 
-    private static let minimumHeight: CGFloat = 260
+    private static let minimumHeight: CGFloat = 180
 
     private(set) var anchorOrigin: NSPoint
+
+    private(set) var caretAnchorRect: NSRect?
 
     enum LifecycleState: Equatable {
         case closed
@@ -147,27 +149,29 @@ class HistoryPopupWindow: NSPanel {
                       in: visible)
     }
 
-    private static func originNear(_ anchor: NSRect, size: NSSize, in visible: NSRect) -> NSRect {
+    private static func originNear(_ anchor: NSRect, size: NSSize, in visible: NSRect) -> NSRect? {
         let gap = caretAnchorGap
-        let spaceBelow = anchor.minY - gap - visible.minY
-        let spaceAbove = visible.maxY - anchor.maxY - gap
-        let useBelow: Bool
-        if spaceBelow >= minimumHeight {
-            useBelow = true
-        } else if spaceAbove >= minimumHeight {
-            useBelow = false
-        } else {
-            useBelow = spaceBelow >= spaceAbove
-        }
-        let space = useBelow ? spaceBelow : spaceAbove
-        let height = min(size.height, max(space, minimumHeight))
         let width = size.width
-        var x = anchor.minX
-        if x + width > visible.maxX {
-            x = anchor.width > 0 ? anchor.maxX - width : anchor.minX - gap - width
+        let spaceBelow = anchor.minY - gap - visible.minY
+        var x: CGFloat
+        var y: CGFloat
+        let height: CGFloat
+        if spaceBelow >= minimumHeight {
+            height = min(size.height, spaceBelow)
+            x = anchor.minX
+            if x + width > visible.maxX {
+                x = anchor.width > 0 ? anchor.maxX - width : anchor.minX - gap - width
+            }
+            y = anchor.minY - gap - height
+        } else {
+            height = min(size.height, visible.height, max(minimumHeight, 2 * (anchor.midY - visible.minY)))
+            let spaceRight = visible.maxX - anchor.maxX - gap
+            let spaceLeft = anchor.minX - gap - visible.minX
+            guard max(spaceRight, spaceLeft) >= width else { return nil }
+            x = spaceRight >= spaceLeft ? anchor.maxX + gap : anchor.minX - gap - width
+            y = anchor.midY - height / 2
         }
         x = max(visible.minX, min(x, visible.maxX - width))
-        var y = useBelow ? anchor.minY - gap - height : anchor.maxY + gap
         y = max(visible.minY, min(y, visible.maxY - height))
         return NSRect(x: x, y: y, width: width, height: height)
     }
@@ -184,19 +188,18 @@ class HistoryPopupWindow: NSPanel {
         let screen = anchor.flatMap { Self.screen(containing: $0.rect) } ?? Self.screen(containingPoint: pointer)
         guard let screen else { return }
         let visible = screen.visibleFrame
+        let anchorRect = anchor?.rect ?? (enabled ? NSRect(origin: pointer, size: .zero) : nil)
+        var mode = anchor != nil ? "caret" : enabled ? "pointer" : "center"
         let frame: NSRect
-        let mode: String
-        if let anchor {
-            frame = Self.originNear(anchor.rect, size: preferred, in: visible)
-            mode = "caret"
-        } else if enabled {
-            frame = Self.originNear(NSRect(origin: pointer, size: .zero), size: preferred, in: visible)
-            mode = "pointer"
+        if let anchorRect, let near = Self.originNear(anchorRect, size: preferred, in: visible) {
+            frame = near
+            caretAnchorRect = anchorRect
         } else {
+            if anchorRect != nil { mode += "-center" }
             let height = min(preferred.height, visible.height)
             let size = NSSize(width: preferred.width, height: height)
             frame = NSRect(origin: Self.centeredOrigin(size: size, in: visible), size: size)
-            mode = "center"
+            caretAnchorRect = nil
         }
         anchorOrigin = frame.origin
         self.setFrame(frame, display: false)

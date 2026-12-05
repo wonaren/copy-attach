@@ -160,7 +160,7 @@ extension HistoryPopupContent {
         guard hoverPreviewSuppressed == false,
               let popup = popupWindow,
               popup.isOpenOrOpening,
-              let frame = PreviewWindow.miniFrame(for: item, anchorRow: screenRect, popupFrame: popup.frame) else {
+              let frame = PreviewWindow.miniFrame(for: item, anchorRow: screenRect, popupFrame: popup.frame, avoiding: popup.caretAnchorRect) else {
             return
         }
         hoverPreviewSource = source

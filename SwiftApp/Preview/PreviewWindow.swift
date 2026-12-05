@@ -597,14 +597,21 @@ class PreviewWindow: NSPanel {
                      timing: CAMediaTimingFunction(name: .easeInEaseOut))
     }
 
-    static func miniFrame(for item: ClipboardItem, anchorRow: NSRect, popupFrame: NSRect) -> NSRect? {
+    static func miniFrame(for item: ClipboardItem, anchorRow: NSRect, popupFrame: NSRect, avoiding caret: NSRect?) -> NSRect? {
         let probe = NSPoint(x: popupFrame.midX, y: popupFrame.midY)
         let screen = NSScreen.screens.first(where: { $0.frame.contains(probe) }) ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return nil }
 
         let rightSpace = visible.maxX - popupFrame.maxX - miniGap
         let leftSpace = popupFrame.minX - visible.minX - miniGap
-        let useLeft = leftSpace >= miniMinSideSpace || rightSpace < miniMinSideSpace
+        let useLeft: Bool
+        if let caret, caret.maxX <= popupFrame.minX + 1, rightSpace >= miniMinSideSpace {
+            useLeft = false
+        } else if let caret, caret.minX >= popupFrame.maxX - 1, leftSpace >= miniMinSideSpace {
+            useLeft = true
+        } else {
+            useLeft = leftSpace >= miniMinSideSpace || rightSpace < miniMinSideSpace
+        }
         let available = useLeft ? leftSpace : rightSpace
         guard available >= miniMinSideSpace else { return nil }
 

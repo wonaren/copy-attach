@@ -61,7 +61,7 @@ extension CaretAnchor {
         var selection = CFRange()
         guard AXValueGetValue(unsafeDowncast(rangeValue, to: AXValue.self), .cfRange, &selection) else { return nil }
 
-        var caret = CFRange(location: selection.location, length: 0)
+        var caret = CFRange(location: selection.location + selection.length, length: 0)
         guard let caretValue = AXValueCreate(.cfRange, &caret) else { return nil }
         var boundsRef: CFTypeRef?
         let boundsErr = AXUIElementCopyParameterizedAttributeValue(
