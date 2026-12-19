@@ -1,0 +1,230 @@
+{
+  "schema": 1,
+  "features": {
+    "捕获 / 去重 / 忽略规则": {
+      "suites": [
+        "data_suite"
+      ],
+      "evidence": [
+        "log"
+      ],
+      "rounds": 1,
+      "acceptance": "复制文本和图片，确认自动捕获、去重、忽略规则与自写抑制",
+      "scenario": "scope"
+    },
+    "搜索": {
+      "suites": [
+        "ui_suite"
+      ],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf"
+      ],
+      "rounds": 3,
+      "acceptance": "分别输入短文本、长文本和中文，确认结果集合与 SQL 一致",
+      "scenario": "search"
+    },
+    "收藏": {
+      "suites": [
+        "ui_suite"
+      ],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf"
+      ],
+      "rounds": 3,
+      "acceptance": "收藏、重启和清理后确认收藏状态保持",
+      "scenario": "favorite"
+    },
+    "软删除与撤销": {
+      "suites": [
+        "rust_suite"
+      ],
+      "evidence": [
+        "log"
+      ],
+      "rounds": 8,
+      "acceptance": "连续删除和撤销，确认顺序、侧表、收藏与快捷槽位一致",
+      "scenario": "scope"
+    },
+    "备份导出 / 恢复": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "log"
+      ],
+      "rounds": 3,
+      "acceptance": "真实设置页导出、修改、合并和覆盖恢复，并确认原库副本不变",
+      "scenario": "manual"
+    },
+    "图片捕获与缩略图": {
+      "suites": [
+        "data_suite"
+      ],
+      "evidence": [
+        "log"
+      ],
+      "rounds": 8,
+      "acceptance": "捕获多种图片，确认 Phase 2 顺序、去重、缩略图和内存有界",
+      "scenario": "scope"
+    },
+    "图片预览": {
+      "suites": [
+        "ui_suite"
+      ],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf",
+        "vmmap"
+      ],
+      "rounds": 8,
+      "acceptance": "打开横图、竖图和 GIF，确认像素、比例、Esc 层级、缓存和内存",
+      "scenario": "preview"
+    },
+    "两阶段粘贴": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf"
+      ],
+      "rounds": 8,
+      "acceptance": "在 TextEdit 真实输入目标中验证文本、图片、Shift 和仅复制模式",
+      "scenario": "manual"
+    },
+    "粘贴队列": {
+      "suites": [
+        "ui_suite"
+      ],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf"
+      ],
+      "rounds": 8,
+      "acceptance": "真实入队三条，验证顺序、跳过、HUD、监听器清理和无二次捕获",
+      "scenario": "queue"
+    },
+    "批量拖拽": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf"
+      ],
+      "rounds": 8,
+      "acceptance": "拖到 TextEdit 和 Finder，确认目标激活、顺序、失败保留和队列清空",
+      "scenario": "manual"
+    },
+    "快捷槽位": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf"
+      ],
+      "rounds": 8,
+      "acceptance": "验证右 Command 槽位、secure input 暂停、恢复和系统输入不冻结",
+      "scenario": "manual"
+    },
+    "弹窗开合与生命周期": {
+      "suites": [
+        "ui_suite"
+      ],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf"
+      ],
+      "rounds": 8,
+      "acceptance": "快速交错开合、Esc 分层、失焦、锚点和单实例守卫",
+      "scenario": "popup"
+    },
+    "钉图": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf",
+        "vmmap"
+      ],
+      "rounds": 8,
+      "acceptance": "验证钉图、拖动、捏合、贴边、另存、复制和资源释放",
+      "scenario": "manual"
+    },
+    "引导": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "log"
+      ],
+      "rounds": 3,
+      "acceptance": "用临时 defaults 验证真实动作顺序、续播、跳过和完成后不再出现",
+      "scenario": "manual"
+    },
+    "设置": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "log"
+      ],
+      "rounds": 3,
+      "acceptance": "逐项验证关键设置副作用、持久化和窗口生命周期",
+      "scenario": "manual"
+    },
+    "更新检查 / 安装": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "install-log"
+      ],
+      "rounds": 3,
+      "acceptance": "用可丢弃 App 副本验证下载、挂载、替换、重启和失败恢复",
+      "scenario": "manual"
+    },
+    "数据库迁移": {
+      "suites": [
+        "data_suite"
+      ],
+      "evidence": [
+        "log"
+      ],
+      "rounds": 3,
+      "acceptance": "用旧版本库 fixture 验证迁移幂等、行数、状态、搜索和中断恢复",
+      "scenario": "scope"
+    },
+    "文档与规则变更": {
+      "suites": [],
+      "evidence": [],
+      "rounds": 1,
+      "acceptance": "确认能机检的规则已落到 guardrail 或测试",
+      "scenario": "scope"
+    },
+    "验证工具": {
+      "suites": [],
+      "evidence": [],
+      "rounds": 1,
+      "acceptance": "验证旧收据、证据和失败前置条件不能误导复用",
+      "scenario": "scope"
+    },
+    "Rust 后端逻辑（单测范围）": {
+      "suites": [],
+      "evidence": [],
+      "rounds": 1,
+      "acceptance": "确认纯逻辑回归、Clippy 和静态不变量",
+      "scenario": "scope"
+    },
+    "FFI 边界接口": {
+      "suites": [],
+      "evidence": [
+        "log"
+      ],
+      "rounds": 3,
+      "acceptance": "确认 Rust 导出、Swift 声明、构建和隔离实例调用一致",
+      "scenario": "scope"
+    }
+  }
+}

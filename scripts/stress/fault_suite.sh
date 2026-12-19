@@ -37,7 +37,7 @@ WAS_RUNNING=0
 if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
 save_clipboard_text
 
-backup_real_db || fail "真实库备份失败"
+backup_real_db
 if [ -z "$DB" ]; then
     DB="$RUN_DIR/dataset.db"
     cargo build --release --features stress-test --bin stress-gen >>"$REPORT" 2>&1

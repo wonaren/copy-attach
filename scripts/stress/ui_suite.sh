@@ -3,12 +3,14 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 DB=""
-ROUNDS=5
+ROUNDS="${COPYATTACH_VERIFY_ROUNDS:-8}"
+SCENARIO="${COPYATTACH_VERIFY_SCENARIO:-all}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --db) DB="$2"; shift 2 ;;
         --rounds) ROUNDS="$2"; shift 2 ;;
+        --scenario) SCENARIO="$2"; shift 2 ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -167,6 +169,10 @@ favorite_state() {
     sql_scalar "$DBF" "SELECT COUNT(*) FROM clipboard_favorites WHERE entry_id=$1;"
 }
 
+scenario_enabled() {
+    [ "$SCENARIO" = "all" ] || [ "$SCENARIO" = "$1" ]
+}
+
 for round in $(seq 1 "$ROUNDS"); do
     h1 "UI round $round"
     ensure_open
@@ -176,8 +182,9 @@ for round in $(seq 1 "$ROUNDS"); do
         continue
     fi
 
-    TOKEN="$(search_token)"
-    if [ -z "$TOKEN" ]; then
+    if scenario_enabled search; then
+        TOKEN="$(search_token)"
+        if [ -z "$TOKEN" ]; then
         fail "找不到搜索框"
     else
         cua_action "type_text" cua type_text "{\"element_token\":\"$TOKEN\",\"text\":\"zzz\",\"delivery_mode\":\"foreground\",\"session\":\"$SESSION\"}"
@@ -189,15 +196,17 @@ for round in $(seq 1 "$ROUNDS"); do
         fi
         press escape
         sleep 0.6
-        if [ -z "$(popup_id)" ]; then
-            log "Esc 关闭弹窗"
-        else
-            fail "Esc 未关闭弹窗"
+            if [ -z "$(popup_id)" ]; then
+                log "Esc 关闭弹窗"
+            else
+                fail "Esc 未关闭弹窗"
+            fi
         fi
     fi
     ensure_open
     WID="$(popup_id)"
 
+    if scenario_enabled favorite; then
     TOP="$(top_entry_id)"
     BEFORE_FAV="$(favorite_state "$TOP")"
     hotkey '["option","p"]'
@@ -230,6 +239,9 @@ for round in $(seq 1 "$ROUNDS"); do
         fail "撤销未恢复（live $LIVE3 deleted ${DELETED3}）"
     fi
 
+    fi
+
+    if scenario_enabled preview; then
     press space
     sleep 0.8
     if [ -n "$(preview_open)" ]; then
@@ -245,6 +257,9 @@ for round in $(seq 1 "$ROUNDS"); do
         fail "Esc 未关闭预览"
     fi
 
+    fi
+
+    if scenario_enabled queue; then
     press down
     sleep 0.3
     hotkey '["cmd","c"]'
@@ -256,6 +271,7 @@ for round in $(seq 1 "$ROUNDS"); do
     fi
     press escape
     sleep 0.5
+    fi
     ensure_closed || fail "轮次结束时弹窗未关闭"
 done
 

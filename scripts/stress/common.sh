@@ -40,6 +40,9 @@ report_header() {
         echo "# CopyAttach Stress Report"
         echo
         echo "- Run: $RUN_ID"
+        echo "- Verification nonce: ${COPYATTACH_VERIFY_NONCE:-unbound}"
+        echo "- Verification feature: ${COPYATTACH_VERIFY_FEATURE:-scope}"
+        echo "- Verification rounds: ${COPYATTACH_VERIFY_ROUNDS:-unbound}"
         echo "- Generated: $(date '+%Y-%m-%d %H:%M:%S %z')"
         echo "- Platform: $(sw_vers -productName) $(sw_vers -productVersion) ($(uname -m))"
         echo "- Commit: $(git -C "$STRESS_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -101,35 +104,43 @@ db_count() {
     sql_scalar "$1" "SELECT COUNT(*) FROM clipboard_history;"
 }
 
-backup_real_db() {
-    BACKUP_PATH=""
-    [ -f "$REAL_DB" ] || { fail "真实库不存在：${REAL_DB}（真实路径套件需要一个现有库；先启动一次 App 或明确使用隔离数据目录）"; return 1; }
-    mkdir -p "$BACKUP_DIR"
-    local target="$BACKUP_DIR/stress_before_${RUN_ID}.db"
-    local before after
-    before="$(db_count "$REAL_DB")"
-    sqlite3 "$REAL_DB" ".backup '$target'"
-    after="$(db_count "$target")"
-    if [ "$before" != "$after" ]; then
-        fail "备份行数不一致：$before -> $after"
+checked_backup() {
+    local src="$1" target="$2" expected actual
+    if [ ! -f "$src" ] || [ -e "$target" ] || [ -L "$target" ]; then
+        fail "备份源不存在或目标已存在：$src → $target"
         return 1
     fi
+    if ! expected="$(db_count "$src")" || ! [[ "$expected" =~ ^[0-9]+$ ]]; then
+        fail "无法读取源库行数：$src"
+        return 1
+    fi
+    if ! sqlite3 -readonly "$src" ".backup '$target'"; then
+        fail "SQLite 备份失败：$target"
+        return 1
+    fi
+    if ! actual="$(db_count "$target")" || [ "$expected" != "$actual" ]; then
+        fail "备份行数核对失败：$expected → $actual"
+        return 1
+    fi
+    log "备份核对通过：${target}（$actual 行）"
+}
+
+backup_real_db() {
+    BACKUP_PATH=""
+    local target="$BACKUP_DIR/stress_before_${RUN_ID}.db"
+    mkdir -p "$BACKUP_DIR" || return 1
+    checked_backup "$REAL_DB" "$target" || return 1
     BACKUP_PATH="$target"
-    log "真实库已备份：${target}（$after 行）"
 }
 
 copy_db_into_scratch() {
-    local src="$1"
-    rm -f "$SCRATCH_DATA/history.db" "$SCRATCH_DATA/history.db-wal" "$SCRATCH_DATA/history.db-shm"
-    sqlite3 "$src" ".backup '$SCRATCH_DATA/history.db'"
-    local expected actual
-    expected="$(db_count "$src")"
-    actual="$(db_count "$SCRATCH_DATA/history.db")"
-    if [ "$expected" != "$actual" ]; then
-        fail "测试库复制行数不一致：$expected -> $actual"
+    local src="$1" target="$SCRATCH_DATA/history.db"
+    if [ "$src" -ef "$target" ] || [ "$REAL_DB" -ef "$target" ]; then
+        fail "隔离库路径指向源库或真实库，拒绝覆盖"
         return 1
     fi
-    log "测试库已就位：${SCRATCH_DATA}（$actual 行）"
+    rm -f "$target" "$target-wal" "$target-shm" || return 1
+    checked_backup "$src" "$target"
 }
 
 log_size() {

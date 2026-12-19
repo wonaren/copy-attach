@@ -26,11 +26,11 @@ if [ -x "$BIN" ]; then
 fi
 
 h1 "备份真实库"
-backup_real_db || fail "真实库备份失败"
+backup_real_db
 
 h1 "准备隔离副本"
 if [ -n "${BACKUP_PATH:-}" ] && [ -f "$BACKUP_PATH" ]; then
-    copy_db_into_scratch "$BACKUP_PATH" || fail "测试库复制失败"
+    copy_db_into_scratch "$BACKUP_PATH"
     {
         echo "### 库状态"
         echo '```'

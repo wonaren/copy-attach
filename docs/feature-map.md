@@ -2,9 +2,10 @@
 
 从用户视角列功能 → 用户路径 → 代码入口 → 现有证据 → 必产出的证据。改功能前先查对应行；新功能加一行；行号会漂移，代码入口按文件与符号写。
 
-用法：
-- 现有证据只代表它实际证明的范围（例如 Rust 单测不证明真实 App 路径；替身 Swift 测试不证明真实 FFI 链接）。空白项就是下次改动的必产出证据。
-- 产出的收据放 `proof/<时间>-<scope>/`，证据块格式见 `docs/verification.md`。
+运行 `bash scripts/verify.sh plan 关键词` 可只看相关路径。第一列名称唯一，第二列决定基础检查范围。每个功能的套件、证据和最低重复轮数由 `docs/verification-profiles.json` 配置，并由 G015 校验同步。
+
+- 现有证据只代表它实际证明的范围（例如 Rust 单测不证明真实 App 路径；替身 Swift 测试不证明真实 FFI 链接）。末列按本次改动选取，功能无关的场景无需遍历。
+- 产出的收据放 `proof/<时间>-<scope>-<随机串>/`，证据块格式见 `docs/verification.md`。
 - 证据等级：E0 静态 / E1 单测 / E2 真实路径 / E3 GUI + 性能 + 内存。
 
 | 功能 | scope | 用户路径 | 代码入口 | 现有证据 | 必产出证据（含当前缺口） |
@@ -27,6 +28,7 @@
 | 更新检查 / 安装 | `update` | 关于页检查（GitHub 与 healthz 并行竞速、缓存 15 分钟）；更新徽标；下载 → 安装 → 重启；版本精确匹配才弹更新完成小窗 | `SwiftApp/Update/UpdateChecker.swift` `latestRelease` / `fetchGitHub` / `fetchHealthz` / `isUpgrade`；`UpdateDownloader.swift`；`UpdateBadge.swift`；`UpdateCompleteWindow.swift` | `scripts/check_update_notes.sh`（URLProtocol 拦截 `releases.atom`：匹配 / 空白 content / 缺条目 / 503 / 非法 XML / 超时 / 下载中保持 notes）；无竞速/安装链路测试 | E2/E3：扩展现有 Swift 测试验证竞速/超时/缓存/isUpgrade；在 `/tmp` 可丢弃 App 副本上用本地 HTTP 提供测试 DMG，真实走下载 → 挂载 → 替换 → 重启；注入断流/截断/挂载失败/替换失败；完成窗只在版本精确匹配时出现 |
 | 数据库迁移 | `db` | 升级旧库启动时自动加列/建侧表/FTS、回填文本 hash/preview/label、后台重算图片 hash 与缩略图；迁移期间旧库可打开；损坏库提示备份重建 | `src/db/schema.rs` `ensure_history_table` / `METADATA_VERSION` / `backfill_text_metadata` / `migrate_one_image_row` / `migrate_one_thumbnail_row` | `src/tests/db.rs` 迁移单测；`fault_suite.sh` 只读/损坏/写满；`data_suite.sh` / `thumb_probe.sh` 等待 `metadata migration complete` 日志 | E2：真实旧版本库 fixture（`user_version` 0/1/3，旧 hash/缩略图）+ 备份；启动后断言 `user_version=4`、行数/内容/收藏/槽位不变、搜索可用；迁移中 kill -9 后幂等续跑；迁移中开弹窗/预览不阻塞；`invariants.py` |
 | 文档与规则变更 | `docs` | 修改 CLAUDE.md / docs / feature-map / 验证文档 → 能机检的先进 guardrails 或测试，无法机检的才留文字 | `scripts/guardrails.sh`；`docs/verification.md`；`docs/feature-map.md` | `guardrails.sh` 16 条检查与 selftest；CI lint job | E0：`bash scripts/verify.sh docs --claim "..."` 收据 COMPLETE（guardrails 通过） |
+| 验证工具 | `tools` | 查功能 → 运行检查 → 补套件或证据 → 复核并记录验收 | `scripts/verify.sh`、`scripts/verify.py`、`scripts/guardrails.sh` | `scripts/test_verify.py` 在临时 Git 仓库走 CLI，guardrails 自测注入违规 | E1：新旧行为对照、拒绝过期或损坏收据、续跑不重复执行；模拟套件不能证明 App 行为 |
 | Rust 后端逻辑（单测范围） | `rust` | 不改 FFI、不走真实 App 路径的 Rust 逻辑改动（去重、忽略规则、hash、清理策略、解析等） | `src/` 非 `ffi/` 模块；`src/tests/` | `cargo test` 200+ 用例；`cargo clippy --all-targets -- -D warnings`；`guardrails.sh` | E1：clippy + `cargo test` + guardrails 通过，`verify.sh rust` 收据 COMPLETE；触及真实路径时升级到对应功能 scope |
 | FFI 边界接口 | `ffi` | 新增 / 修改 Rust 导出、Bridging Header 或 `ClipboardBackend.swift` 封装 → Swift 可编译并调用 | `src/ffi/`、`SwiftApp/CopyAttach-Bridging-Header.h`、`SwiftApp/ClipboardBackend.swift` | `guardrails.sh` G001（导出 ↔ 声明 ↔ Swift 引用 1:1）、`cargo test`、`build.sh` | E0+E1+E2：G001 + 目标单测 + 隔离实例启动日志（`--record log=...`）；改功能语义时升级到对应功能 scope |
 

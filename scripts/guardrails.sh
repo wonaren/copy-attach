@@ -12,7 +12,7 @@ if [ "${1:-}" = "--selftest" ]; then
     fresh() {
         rm -rf "$TMP_ROOT/repo"
         mkdir -p "$TMP_ROOT/repo"
-        rsync -a --exclude .git --exclude target --exclude proof --exclude CopyAttach.app --exclude build "$ROOT/" "$TMP_ROOT/repo/"
+        rsync -a src SwiftApp scripts docs perf build.sh stress_test.sh Cargo.toml CHANGELOG.md "$TMP_ROOT/repo/"
     }
     run_guardrails() {
         set +e
@@ -90,7 +90,9 @@ if [ "${1:-}" = "--selftest" ]; then
     fresh; printf '\nexport HOME=/tmp/fake-home\n' >> "$TMP_ROOT/repo/scripts/stress/common.sh"; run_guardrails; expect_fail G013 G013
     fresh; printf '\ncp "$DB_PATH" "$BACKUP_DB"\n' >> "$TMP_ROOT/repo/stress_test.sh"; run_guardrails; expect_fail G014 G014
     fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();open(p,"w").write(s.replace("| `capture` |","| `capturex` |",1))' "$TMP_ROOT/repo/docs/feature-map.md"; run_guardrails; expect_fail G015-unknown G015
-    fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();open(p,"w").write(s.replace("    docs)    LEVEL=\"E0\"","    selftest) LEVEL=\"E0\"; RUN_CODE=0; RUN_BUILD=0; SUITES=\"\"; REQ_RECORDS=\"\" ;;\n    docs)    LEVEL=\"E0\"",1))' "$TMP_ROOT/repo/scripts/verify.sh"; run_guardrails; expect_fail G015-missing G015
+    fresh; sed -i '' '/^SCOPES = {/a\
+    "selftest": Scope("E0"),
+' "$TMP_ROOT/repo/scripts/verify.py"; run_guardrails; expect_fail G015-missing G015
     fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();old="    touch_history: bool,\n) -> c_int {\n";assert old in s;open(p,"w").write(s.replace(old,old+"    if let Ok(mut _cb) = Clipboard::new() { let _ = _cb.set_text(\"selftest\"); }\n",1))' "$TMP_ROOT/repo/src/ffi/paste.rs"; run_guardrails; expect_fail G016 G016
     exit "$SELFTEST_FAIL"
 fi
@@ -346,41 +348,16 @@ else
     printf '%s\n' "$hits" | sed 's/^/    /'
 fi
 
-section G015 "feature-map scope ↔ verify.sh 一致"
+section G015 "feature-map ↔ verification profiles ↔ verify.sh 一致"
 set +e
 g15_out="$(python3 - <<'PY'
-import re
-import sys
-from pathlib import Path
-
-verify = Path('scripts/verify.sh').read_text()
-verify_scopes = set(re.findall(r'^    ([a-z]+)\)\s+LEVEL=', verify, re.M))
-feature_map = Path('docs/feature-map.md').read_text()
-used = []
-problems = []
-for lineno, line in enumerate(feature_map.splitlines(), 1):
-    if not line.startswith('|'):
-        continue
-    cells = [c.strip() for c in line.strip().strip('|').split('|')]
-    if len(cells) < 2:
-        continue
-    if cells[0] == '功能' or set(cells[0]) <= set('-: '):
-        continue
-    m = re.fullmatch(r'`([^`]+)`', cells[1])
-    if not m:
-        problems.append(f'第 {lineno} 行 scope 列格式无效：{cells[1]!r}')
-        continue
-    used.append(m.group(1))
-if not used:
-    problems.append('feature-map 未解析到任何功能行')
-for s in sorted(set(used) - verify_scopes):
-    problems.append(f'feature-map 使用了 verify.sh 不存在的 scope：{s}')
-for s in sorted(verify_scopes - set(used)):
-    problems.append(f'verify.sh 的 scope 未在 feature-map 覆盖：{s}')
-if problems:
-    print('\n'.join(problems))
-    sys.exit(1)
-print(f'{len(used)} 行功能，scope 覆盖完整：{" ".join(sorted(verify_scopes))}')
+from scripts.verify import SCOPES, features, profiles
+try:
+    print(f'{len(features())} 行功能，验证配置完整，范围覆盖：{" ".join(SCOPES)}')
+    profiles()
+except ValueError as error:
+    print(error)
+    raise SystemExit(1)
 PY
 )"
 g15_rc=$?
@@ -388,7 +365,7 @@ set -e
 if [ "$g15_rc" -eq 0 ]; then
     pass "$g15_out"
 else
-    fail "feature-map 与 verify.sh 的 scope 必须一一对应（新增/改名 scope 时同步 docs/feature-map.md）："
+    fail "feature-map、verification-profiles.json 与 verify.sh 的 scope 必须一一对应（新增/改名功能时同步两份配置）："
     printf '%s\n' "$g15_out" | sed 's/^/    /'
 fi
 

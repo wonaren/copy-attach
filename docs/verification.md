@@ -1,169 +1,87 @@
-# 验证与验收体系
+# CopyAttach 验证与验收
 
-来源：Lauren Tan《All Code Is Slop (Except Mine)》的「逆信任金字塔」「纠正 → 检查」与「可检查的证据」。落到 CopyAttach 的现有工具上。
+**验证看检查结果，验收看用户能否完成指定动作。** 例如，队列显示「已选」证明了入队状态。要判断跳过第二条是否成功，还要在目标应用里看到第一、三条，确认第二条未送出，并核对 HUD 和事件监听已清理。
 
-一句话：验证不再靠每次临场深挖。能机器判定的做成检查（0 token）；需要真实路径的做成固定证据；模型只做判断、设计对照实验、读收据。
+[Lauren Tan 的演讲原文](https://ai.engineer/talks/O_zcc6Xl12g-all-code-is-slop-except-mine#verification)把代码结构、静态检查、运行时验证放在文字提醒和人工评审之前。文中 70% 是一位工程师的经验。CopyAttach 要节省的是反复找入口、重复跑同一轮检查和让人从日志猜结果的时间。
 
-## 1. 逆信任金字塔
+## 一次任务怎么做
 
-| 层 | 本仓库的载体 | 成本 | 执行时机 |
-|---|---|---|---|
-| 结构约束 / 静态检查（最宽、最便宜） | `scripts/guardrails.sh`、`cargo clippy --all-targets -- -D warnings`、`check_push.sh` 的版本 / CHANGELOG 门禁 | 秒级，0 token | 每次改动 |
-| 单元 / 回归测试 | `cargo test`、`scripts/check_preview_session.sh`、`scripts/check_update_notes.sh` | 分钟级 | 每次改代码 |
-| 真实路径证据 | `scripts/stress/*`（隔离实例 + `COPYATTACH_DATA_DIR` + 日志标记 + `scripts/stress/invariants.py`）、`perf/collect.sh` + `perf/analyze.py`、`vmmap`、cua-driver | 分钟~小时 | 按变更类型 |
-| 文字规则与人评审（最窄、最贵） | `CLAUDE.md` 的散文规则、设计判断、视觉 / 交互主观项 | 最贵 | 只做无法机检的 |
-
-- 能在上一层抓住的，绝不留给下一层。
-- 新增规则先问「能不能写成检查」：能进 `scripts/guardrails.sh` 或回归测试的，不留在文字里。
-- 可机检项的说明放在检查的失败信息里（`guardrails.sh` 的 `fail` 输出），`CLAUDE.md` 只留指针和无法机检的判断。
-- 旧例子会被照抄（code is memory）：废弃写法直接删除，不留注释版或「已弃用」分支。
-
-## 2. 主张分级
-
-| 主张 | 已有证据 | 只能这么说 |
-|---|---|---|
-| 假设 | 只读了代码，没有运行 | 「我认为 / 推测 / 尚未实测」 |
-| 已实现 | E0 + E1 通过，但没走真实路径 | 「已实现，未实测」 |
-| 已实测 | 达到该变更类型的最低证据等级，证据可复查 | 「已修复 / 已验证」+ 证据块 |
-
-- 只有「已实测」有资格说「已修复 / 已确认 / 原因就是 X」。
-- 证据必须来自真实调用路径：替身、手写样本、脱离调用链的函数不算。
-- 先证明观测手段有效，再采信它给出的「没有」。
-- 改动前失败、改动后成功，两次都在真实场景里观察到；做不到就写「尚未实测」。
-- 并发 / 竞态至少连跑 8 次并看失败率，单次全绿不能收尾。
-- 观测动作不能改变被测对象：数据隔离只用 `COPYATTACH_DATA_DIR`，不覆盖 `HOME`；用日志标记判定结束，不用轮询建连之类的副作用探询。
-- 任何会写库的实测前先备份真实库并核对行数一致（命令见 `CLAUDE.md`「推导不等于验证」）。
-
-## 3. 证据等级
-
-| 等级 | 内容 | 产物 |
-|---|---|---|
-| E0 静态 | `bash scripts/guardrails.sh`、`cargo clippy --all-targets -- -D warnings`、编译通过 | 退出码 + 日志 |
-| E1 测试 | 目标单测 + 相关回归（`cargo test`、Swift 检查脚本） | 测试输出 |
-| E2 真实路径 | 真实调用链：隔离实例 / `COPYATTACH_DATA_DIR` / 日志标记 / SQL 不变量对账 | 日志片段、`invariants.py` 输出、SQL 对账 |
-| E3 可观察证据 | GUI 截图 / 录屏、perf 仪表（必须 VALID）、`vmmap` 检查点、前后对比 | `proof/` 下的 png / mp4 / md / log |
-
-注意：
-- `perf/analyze.py` 的 9 条门禁只证明「仪表有效」（VALID），不证明性能达标；性能验收要对照 `perf/BASELINE.md` 的同场景数字，或给出改动前后的对比数字。
-- `ui_suite.sh` 自身不产出截图 / 录屏（其 cua-driver 调用均为 `include_screenshot:false`）。E3 的视觉证据用 `scripts/proof_capture.sh`（`screencapture` 包装，可指定 `window_id`）或带截图的 cua-driver 调用，存入 `proof/` 目录并在证据块里引用路径；录屏目前手工 `screencapture -v`。
-- `scripts/check_preview_session.sh` 与 `scripts/check_update_notes.sh` 是替身 / 拦截测试（前者 stub FFI，后者 URLProtocol 拦截 `releases.atom`），只能算 E1，不能替代真实链路证据。
-
-## 4. 变更类型 → 最低证据（验收标准）
-
-| 改动 | 最低 | 必跑 / 必产出 |
-|---|---|---|
-| 纯文档、CHANGELOG | E0 | `bash scripts/guardrails.sh`；`bash scripts/verify.sh docs --claim "..."` |
-| 纯 Rust 逻辑（单测可覆盖） | E1 | 目标单测 + `cargo test` + clippy + guardrails；`bash scripts/verify.sh rust --claim "..."` |
-| 捕获链路（monitor / 去重 / 忽略规则 / 图片捕获） | E2 | `bash scripts/verify.sh capture --claim "..." --with-suites --record log=<log>`：跑 `data_suite`，log 需覆盖真实粘贴板样本 / 日志标记；data_suite 只覆盖文本捕获，图片 / 忽略规则 / 自写抑制必须另附真实证据 |
-| DB schema / 迁移 / 软删除 / 撤销 | E2（先备份真实库） | `bash scripts/verify.sh db --claim "..." --with-suites`：跑 `rust_suite` + `data_suite`；真实库副本迁移 + 行数核对另附 |
-| 备份导出 / 恢复 | E3（含 DB 侧单测） | `cargo test` 的 `src/tests/backup.rs` + `verify.sh ui`（设置页真实导出 / 导入 + 截图 / log / perf） |
-| FFI 接口变动 | E0 + E1 + E2 | `guardrails.sh` 的 G001（导出 ↔ 声明 ↔ Swift 引用 1:1）+ 目标测试 + `build.sh` + 隔离实例启动日志；`bash scripts/verify.sh ffi --claim "..." --record log=<log>` |
-| 预览 / 图片 / 内存路径 | E3 | `bash scripts/verify.sh preview --claim "..." --with-suites --record screenshot=<png\|mov> --record perf=<analyze 输出> --record vmmap=<txt>`：guardrails + clippy + test + build + `check_preview_session.sh` + `ui_suite`（真实 Space 开预览 / Esc 关闭）+ 截图 + `perf/analyze.py` **VALID** + `vmmap` 检查点（前后对比写进证据块） |
-| 粘贴 / 队列 / 拖拽 / 快捷槽位 | E3 | `bash scripts/verify.sh ui --claim "..." --with-suites --record screenshot=<png\|mov> --record log=<log> --record perf=<analyze 输出>`：`ui_suite` 只覆盖相邻基础项；粘贴 / 队列 / 拖拽 / 快捷槽位需 TextEdit / Finder 真实哨兵证据写入 log + 截图 |
-| 弹窗 / 窗口 / 设置 / 引导 | E3 | `bash scripts/verify.sh ui --claim "..." --with-suites --record screenshot=<png\|mov> --record log=<log> --record perf=<analyze 输出>`（`ui_suite` + 截图 + log + perf VALID） |
-| 更新 UI / 安装 | E3 | `bash scripts/verify.sh update --claim "..." --record screenshot=<png> --record install-log=<log>`：`check_update_notes.sh`（拦截 `releases.atom`）+ 真实截图 + 安装日志；更新 UI 的 perf 目前不在 `update` scope 强制（见 §11） |
-| 发布 / 推送 | 全部 | `bash check_push.sh`（12 项，含 guardrails）+ 真实签名构建 + `docs/stress-test-plan.md` 的 P1 + P3 门槛 |
-
-对应 `verify.sh` scope（与 `docs/feature-map.md` 由 guardrails G015 强制一致）：捕获 = `capture`；DB = `db`；FFI = `ffi`；预览 = `preview`；Rust 逻辑 / 单测 = `rust`；文档 = `docs`；粘贴 / 队列 / 拖拽 / 快捷槽位 / 弹窗 / 设置 / 引导 / 备份 = `ui`；更新 = `update`；发布不走 `verify.sh`。
-
-## 5. 证据块与收据
-
-收据由脚本生成，不手写；`--claim` 必填：
+1. **先定边界。** 用一句话写起点、动作、预期和不能破坏的行为。修复先用同一操作复现，保留失败输出。新功能记录原有行为。不要为每次任务另建文档。
+2. **查一行。** `plan` 只读，按功能名或文件名查 [功能地图](feature-map.md)。功能的套件、证据类型、最低重复轮数和验收目标由 [`verification-profiles.json`](verification-profiles.json) 机器读取。重名时列候选。改动跨多个功能时逐一看受影响的路径，相同范围、同一轮改动可共用一份收据，分别核对结果。
+3. **开发时只跑相关检查。** 修复先让最小回归失败再通过。交付时用功能名或范围执行一次。脚本把输出留在本地，失败停在第一项，终端只显示摘要和日志末尾。
+4. **核对用户结果。** 依据主张和功能地图选择真实操作，检查前后差异、负例和副作用。材料不足就补缺项。满足标准立即停止。结论冲突再设计对照实验。
 
 ```bash
-bash scripts/verify.sh <scope> --claim "修复拖拽后目标应用不激活" [--with-suites] [--record label=path]...
+bash scripts/verify.sh plan
+bash scripts/verify.sh plan 粘贴队列
+bash scripts/verify.sh plan PasteQueueManager.swift
+bash scripts/verify.sh tools --claim "工作区变化后拒绝复用旧收据"
 ```
 
-- `scope`：`docs | rust | db | capture | ffi | preview | ui | update`。`release` 不在这里——发布只走 `bash check_push.sh`。
-- 收据写到 `proof/<时间>-<scope>/manifest.md`（`proof/` 已 gitignore），含状态、时间、提交、工作区状态（clean 或 diff / untracked 哈希）、版本、主张、已执行步骤与日志、已登记证据（复制后的文件、sha256、原路径）、待补证据。
-- 自动部分：`docs` 只跑 guardrails；其余跑 guardrails + clippy + `cargo test`；`ffi` / `preview` / `ui` / `update` 额外跑 `./build.sh`（Swift 编译）；`preview` 加 `scripts/check_preview_session.sh`；`update` 加 `scripts/check_update_notes.sh`（拦截 `releases.atom`）。
-- E2 / E3 的套件门禁：只要该 scope 定义了套件，就必须加 `--with-suites`，否则即使证据齐全也是 INCOMPLETE（退出码 3）。`db` 跑 `rust_suite` + `data_suite`；`capture` 跑 `data_suite`；`preview` / `ui` 跑 `ui_suite`；`ffi` 与 `update` 没有真实路径套件（见 §11）。
-- 证据登记（`--record label=path`，可重复；`append` 也接受 `label=path ...`）必须是**普通非空文件**，按 label 校验内容并**复制进 `proof/<时间>-<scope>/evidence/`**、记录 sha256：
-  - `screenshot`：`file --mime-type` 必须是 `image/*` 或 `video/*`（目录、文本、伪造后缀都拒绝）。
-  - `perf`：必须是 `perf/analyze.py` 的完整输出，含 `## Instrument validation` 且 `Verdict: **VALID**`（`INVALID` 或缺段拒绝）。
-  - `vmmap`：必须含 `vmmap -summary` 的 `Writable regions: … written=… resident=…` 行。
-  - `log` / `install-log`：不得只有空白字符。
-- 各 scope 必登记：`capture` 需 `log`；`ffi` 需 `log`；`preview` 需 `screenshot` + `perf` + `vmmap`；`ui` 需 `screenshot` + `log` + `perf`；`update` 需 `screenshot` + `install-log`。`bash scripts/proof_capture.sh <proof 目录> <名字> [window_id]` 用 `screencapture` 落盘截图；`perf/collect.sh` 采集前先备份真实库或设 `COPYATTACH_DATA_DIR`。
-- 已生成的收据可以追加证据，不必重跑 E0/E1：`bash scripts/verify.sh append <proof 目录> label=path ...`，会先重新校验已登记证据（文件存在、非空、sha256 一致；丢失或篡改直接 FAILED），再重算 COMPLETE / INCOMPLETE 与退出码。
-- 退出码：0 = COMPLETE（达到该 scope 的最低证据）；1 = 检查失败；2 = 参数错误；3 = INCOMPLETE（证据未齐，**不能当已实测**）。收据只有 COMPLETE 才能作为证据块的一部分。
-- 失败也会保留日志；先修，不删收据。
+## 选多深
 
-最终回复或提交信息里贴证据块（模板）：
-
-```
-证据（已实测）
-- 主张：...
-- 收据：proof/20261219-201031-ui/manifest.md
-- 改动前：<命令> → <失败现象>
-- 改动后：<命令> → <成功现象：日志标记 / 行数 / 截图路径>
-```
-
-没有证据块 → 只能写「已实现，未实测」。失败也留证：命令、日志片段、崩溃报告路径、SQL 对账结果。
-
-## 6. 功能地图
-
-`docs/feature-map.md`：功能 → 用户路径 → 代码入口 → 现有证据 → 必产出的证据。改功能前先查对应行；新功能加一行。功能地图是变更入口，不是架构图。
-
-## 7. 纠正 → 检查闭环
-
-每次用户纠正或事故复盘，同一次改动内完成：
-
-1. **落成检查**：`scripts/guardrails.sh` 加一条（能 grep / 脚本判定的），或加回归测试（`src/tests/`、stress 套件），或改结构 / API 让错误写不出来（优先）。
-2. **删除旧的错误写法或变通**，不留示例。
-3. 无法机检的才写进 `CLAUDE.md`，并注明为什么不能机检。
-4. 在提交信息或证据块里写一句「纠正 → 检查」的落点；只改对话不算落地。
-
-历史纠正与落点（诚实标注；「文字」就是还没机检）：
-
-| 日期 | 纠正 / 事故 | 落点 |
+| 范围 | 最低等级 | 自动检查和需要额外核对的内容 |
 |---|---|---|
-| 2026-11-12 | 对真实库连删 765 次，「撤销」只保 1 条，三个月历史不可恢复 | 文字：写库实测前备份并核对行数（`CLAUDE.md`）；G014 只禁止脚本 `cp`，未强制备份步骤 |
-| 2026-11-16 | 代码审查结论直接采信，11 条里只有 4 条能在真实 App 复现 | 文字：先真实路径复现再修（流程判断，无法机检）；证据块与替身限制由本文件约束 |
-| — | 只验证替身 provider 就宣布拖拽修好 | 文字：替身不算验证（判断类）；`verify.sh` 的 E3 登记与内容校验是部分兜底 |
-| — | 两个测试模块各持一份 `Once` 争抢 `Backend` 单例，6 次跑 3 次失败 | 文字 + 局部机检：`race_suite.sh` 默认 20 轮，`src/tests/mod.rs` 共享守卫 |
-| 2026-12-19 | 建立本体系 | `scripts/guardrails.sh`、`scripts/verify.sh`、`docs/feature-map.md`、本文件 |
-| 2026-12-19 | 对照视频审计：`verify.sh` 证据校验形同虚设、`update` 测试过时、陈旧示例未删 | `verify.sh` 普通文件 + 内容校验 + 复制进收据 + sha256 + 套件门禁；`update_notes_test.swift` 改拦截 `releases.atom`；guardrail G015；清理陈旧示例（见提交） |
+| `docs` | E0 | 纯文档、规则文字、CHANGELOG 只跑静态检查。改脚本选 tools |
+| `tools` | E1 | 静态检查、注入违规自测、验证 CLI 与 SQLite 备份回归。触及实际套件行为还要做相应实测 |
+| `rust` | E1 | 纯逻辑跑静态检查、Clippy、默认 Rust 测试。要声明用户行为变化就查对应功能 |
+| `db` | E2 | 软删除和撤销、数据套件。迁移另核对旧库副本升级前后行数、状态、可搜索性 |
+| `capture` | E2 | 数据套件和 log。图片、忽略规则、自写抑制需单独走真实路径 |
+| `ffi` | E2 | 编译签名、隔离实例启动与实际调用 log。改业务语义还要覆盖对应功能 |
+| `preview` | E3 | 预览会话测试、UI 套件、screenshot、perf、vmmap。核对实际显示和前后内存 |
+| `ui` | E3 | UI 套件、screenshot、log、perf。粘贴、队列、拖拽、槽位看真实目标应用。备份导入导出看设置页和恢复后的数据 |
+| `update` | E3 | 更新说明测试、screenshot、install-log。安装验证使用可丢弃 App 副本 |
+| 推送 / 发布 | 独立流程 | `bash check_push.sh`、正式签名和 [压测计划](stress-test-plan.md) P1 + P3 |
 
-## 8. 验证的 token 纪律
+E2/E3 都包含 Rust 检查。运行 GUI 的套件前构建当前 App。以 `bash scripts/verify.sh plan 范围` 查看实际命令，定义在 `scripts/verify.py`。CI lint 跑验证工具回归、静态检查自测和 `verify.sh rust`。推送脚本也调用 rust。两者都不代替 GUI 实测。
 
-- 先跑检查、再读结果。验证 = 运行命令 + 读证据，不是反复推理。
-- 按矩阵达到最低证据等级即停；只有被证伪或证据不足才升级。不为了安心把全部套件跑一遍。
-- 推理只用在：解释失败、设计对照实验、判断证据是否覆盖真实路径。
-- 临场设计的实验，验证完固化成脚本或测试；一次性丢弃的验证下次还要再花 token。
+`tools` 范围还会穷举粘贴队列的抽象状态，检查队列唯一性、顺序、终止状态和事件监听器生命周期。它是状态模型证据，不能代替真实 App 路径。支持场景的 UI 套件会读取功能配置中的 `scenario`，只运行对应的搜索、收藏、预览、队列或弹窗段落。尚未自动化的功能明确标成 `manual`，不会伪装成已覆盖。
 
-## 9. 自动化顺序
+## 续跑和验收
 
-1. 加检查 / 规则（guardrail 或测试）
-2. 删除旧例子
-3. 给 agent 一条能跑的验证命令（`scripts/verify.sh <scope> --claim "..."`）
-4. 再自动化（pre-push、CI、批量派发）
+以修改队列跳过为例，先跑 `bash scripts/verify.sh 粘贴队列 --claim "按 ⇧⌘V 跳过第二条，目标应用只收到第一、三条"`。未提供 `--with-suites` 时不会运行真实路径套件。它会构建 App 并提示缺项。按输出把收据所在目录赋给 `D`，取证放在该目录或临时目录，避免证据本身改变工作区。
 
-不自动化坏循环：检查可靠之前不要批量跑或自动合并；自动化会放大流程里的错误。
+```bash
+bash scripts/verify.sh check "$D"
+bash scripts/verify.sh append "$D" --with-suites
+bash scripts/proof_capture.sh "$D" target "$WINDOW_ID"
+bash scripts/proof_text.sh "$D" log /tmp/copyattach_debug.log
+bash scripts/proof_text.sh "$D" perf /tmp/perf-analyze.txt
+bash scripts/verify.sh append "$D" screenshot="$D/target.png" log="$D/log.txt" perf="$D/perf.txt"
+```
 
-## 10. 现有门禁入口
+- `check` 只读。首次运行也可直接传 `--with-suites` 和多个 `--record label=路径`。套件会退出当前实例、启动隔离实例，部分会改变剪贴板和焦点。先保护现场，非文本剪贴板无法靠现有脚本完整还原。
+- `append` 仅补一次尚未执行的套件或新增材料，不重跑已通过步骤。同一标签不能覆盖，多个样本另取名称。证据会复制进收据。截图和视频必须由 `proof_capture.sh` 生成同名 sidecar，文本证据必须由 `proof_text.sh` 加入本次 Verification nonce。截图按 MIME 检查，日志要求非空文本，perf 检查仪表输出与 VALID，vmmap 检查 Writable regions。sidecar 能证明材料属于本次收据，仍不能替代对画面内容的人工判断。
+- 缺项返回 **3**，按提示继续。**1** 表示失败，先读对应日志。**2** 表示用法错误。**0** 对验证命令表示范围内检查与材料齐全，仍需核对主张。只读计划成功也返回 0。
+- `check`、`append`、`accept` 复核 HEAD、工作区差异、非忽略的未跟踪文件、日志与材料的 SHA-256。构建过 App 时还核对主程序与 dylib。变化后旧收据只代表历史状态。忽略文件、系统权限和外部环境需另核对。旧版收据缺少步骤日志哈希，仍可阅读，不能续跑。
+- `accept` 仅在 COMPLETE 后记录执行者核对过的两条不同观察，之后收据只读。必须填写实际命令、观察和重复轮数，轮数不能低于功能配置。若没有前后对照，保留「未验收」并说明缺口。
 
-| 命令 | 作用 |
+```bash
+bash scripts/verify.sh accept "$D" \
+  --before-command "$BEFORE_COMMAND" \
+  --before-observation "$BEFORE_OBSERVATION" \
+  --after-command "$AFTER_COMMAND" \
+  --after-observation "$AFTER_OBSERVATION" \
+  --rounds 8
+```
+
+## 哪些证据可信
+
+- 并发、竞态和地图中要求重复的路径至少 8 轮，写失败次数和总次数。检查无事件前先做正对照。例如真实拖拽读 `Apple CFPasteboard drag`。手工构造的 provider、Swift 替身、UI 套件里相邻功能的通过都不能外推。
+- 用 `bash scripts/proof_capture.sh "$D" target "$WINDOW_ID"` 捕获指定窗口。涉及顺序和闪烁用录屏。用 `proof_text.sh` 包装日志、perf 和 vmmap，保留 nonce 与源文件哈希。日志仅保留相关片段，避免记录真实用户数据。用日志标记结束，避免反复建连干扰内存观测。
+- 写库实测先用 SQLite 在线备份并核对行数。压测复用 `scripts/stress/common.sh` 的 `backup_real_db` 和 `copy_db_into_scratch`，任一步失败立即退出。只改隔离副本，详见[专项规则](constraints.md)。不要对真实历史执行删除、清空、导入或迁移实验。
+- 性能仪表 VALID 只说明测量可用。还要检查 [预算及基线](../perf/BASELINE.md) 中对应路径的样本量、p95 与改动前后变化，未采到和超预算都不能算达标。内存按 `vmmap -summary` 的 written、resident、swapped_out 比较。
+
+## 交付和下一次纠正
+
+交付只列主张、前后实际观察和命令、`proof/…/manifest.md`、剩余缺口。收据记录每步耗时，默认只保存在本机。复盘时看同一改动重复执行了哪些步骤、哪些问题仍需人工发现，并跟踪用户关心的延迟、内存和回归。耗时和输入字节数不能直接换算为节省的 token。
+
+| 反复纠正 | 固化位置 |
 |---|---|
-| `bash scripts/guardrails.sh` | 静态不变量检查（秒级，见脚本内 G001–G016；CI lint job 与 `check_push.sh` 都会跑） |
-| `bash scripts/guardrails.sh --selftest` | 在临时副本里逐条注入违规，证明每条检查真的能抓到（CI lint job 也会跑） |
-| `bash scripts/verify.sh <scope> --claim "..." [--with-suites] [--record label=path]...` | 按变更类型跑 E0 / E1 / 套件并生成带状态（COMPLETE / INCOMPLETE）的 `proof/` 收据；证据复制进收据并记录 sha256 |
-| `bash scripts/verify.sh append <proof 目录> label=path ...` | 给已有收据追加证据（先复验旧证据哈希）并重算状态，不重跑 E0/E1 |
-| `bash scripts/proof_capture.sh <proof 目录> <名字> [window_id]` | 用 `screencapture` 落盘 E3 截图 |
-| `bash check_push.sh` | 推送 / 发版前 12 项门禁（版本、CHANGELOG、guardrails、clippy、test） |
-| `bash scripts/stress/rust_suite.sh` 等 | 真实路径套件，门槛见 `docs/stress-test-plan.md` |
-| `python3 perf/analyze.py ...` | 流畅度仪表，9 条门禁任一失败即 INVALID |
-| `scripts/check_preview_session.sh` / `scripts/check_update_notes.sh` | Swift 侧专项检查 |
-| `python3 scripts/stress/invariants.py --db <db>` | SQL 不变量对账（收藏 / 槽位 / 撤销侧表 / 去重 / 水位） |
+| 真实库误删、备份两次读数失败却报告成功 | `checked_backup` 校验 SQLite 结果、数字行数及源目标，`scripts/test_verify.py` 用临时库做正反测试 |
+| 误把替身或相邻测试当成修复 | 功能地图区分已有覆盖和待核对行为，验收对照单独登记，结果仍由执行者判断 |
+| 更新说明测试拦截了错误端点 | `scripts/check_update_notes.sh` 拦截 releases.atom，仅作 E1 |
+| 两个 Once 争抢后端单例 | `src/tests/mod.rs` 共享守卫，`scripts/stress/race_suite.sh` 多轮重复 |
+| 工作区变化或证据丢失后仍复用旧结论 | `recheck` 和 CLI 反例测试，CI 回归 |
 
-`check_push.sh` 的第 10–12 项（guardrails / clippy / cargo test）与 CI lint job 的 Clippy/单测步骤都直接调用 `bash scripts/verify.sh rust --claim ...`，每次执行都会生成一份真实收据（`proof/<时间>-rust/manifest.md`）。
-
-## 11. 尚未做到的
-
-- `guardrails.sh` 只覆盖能静态判定的不变量；粘贴权限顺序、自写抑制、落点 pid 等仍靠 E2 / E3 的真实路径证据。
-- 现有套件比 `docs/stress-test-plan.md` 写的窄：真实路径只自动化了文本捕获、软删除 / 撤销（单预算）、弹窗开合、基础 UI 项、三种 DB / 磁盘故障；粘贴 / 拖拽 / 队列 / 快捷槽位 / 更新安装 / 视觉验收仍是手工证据。
-- `ui_suite.sh` 自身不产出截图或录屏；E3 的视觉证据目前靠人工调用 `scripts/proof_capture.sh`（或 `screencapture`）落盘，尚未自动化进套件。
-- 压测套件未接入 CI；CI 目前只跑 guardrails + selftest + clippy + test + 构建 / 发布（`verify.sh` 的收据是本地证据，不进 CI）。
-- `verify.sh` 的 `--record` 校验是启发式的（普通非空文件 + 按 label 的浅层内容检查：mime / `Verdict: **VALID**` / `Writable regions` / 非空白），不能证明证据来自本次改动、本机或同一时间；manifest 没有自动校验「改动前失败 / 改动后成功」字段（靠证据块文字）；`proof/` 在本地且 gitignored，换机不保留。
-- 尚无属性测试 / 状态机模型检查；弹窗生命周期与粘贴队列的状态迁移目前靠真实路径套件和代码不变量约束。
-- `update` scope 没有真实路径套件：`check_update_notes.sh` 只是 URLProtocol 拦截的 E1，剩余证据靠人工截图 + 安装日志，且不强制 perf；`ffi` scope 同样没有运行时套件（`build.sh` + 人工 log）。
-- `scripts/check_update_notes.sh` 已于 2026-12-19 改为拦截 `releases.atom`（覆盖匹配 / 空白 content / 缺条目 / 503 / 非法 XML / 超时 / 下载中保持 notes 七种情况），但仍算替身测试。
+新增纠正先改结构或加最小反例，删除错误范例。新增静态检查同时给 `bash scripts/guardrails.sh --selftest` 加违规样本。新功能在地图加一行，G015 会检查字段、名称和范围。仅在现有命令无法表达新验证路径时才扩展工具。

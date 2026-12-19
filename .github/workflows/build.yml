@@ -74,8 +74,11 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Guardrails
-        run: bash scripts/guardrails.sh
+      - name: Verification CLI and backup regression tests
+        run: python3 scripts/test_verify.py
+
+      - name: Paste queue state model
+        run: python3 scripts/models/paste_queue_model.py
 
       - name: Guardrails selftest
         run: bash scripts/guardrails.sh --selftest

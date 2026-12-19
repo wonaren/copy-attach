@@ -31,7 +31,7 @@ save_clipboard_text
 DURATION="$(python3 -c "print(max(1, int(float('$HOURS') * 3600)))")"
 DEADLINE=$((RUN_START_EPOCH + DURATION))
 
-backup_real_db || fail "真实库备份失败"
+backup_real_db
 if [ -z "$DB" ]; then
     DB="$RUN_DIR/dataset.db"
     cargo build --release --features stress-test --bin stress-gen >>"$REPORT" 2>&1

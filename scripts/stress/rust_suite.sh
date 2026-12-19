@@ -11,10 +11,8 @@ if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
 save_clipboard_text
 
 h1 "P1: 真实路径撤销/删除批量测试"
-backup_real_db || fail "真实库备份失败"
-if [ -n "${BACKUP_PATH:-}" ]; then
-    copy_db_into_scratch "$BACKUP_PATH" || fail "测试库准备失败"
-fi
+backup_real_db
+copy_db_into_scratch "$BACKUP_PATH"
 quit_app
 
 if COPYATTACH_DATA_DIR="$SCRATCH_DATA" cargo test --release --features stress-test --lib \
