@@ -204,9 +204,9 @@ for round in $(seq 1 "$ROUNDS"); do
     sleep 0.5
     AFTER_FAV="$(favorite_state "$TOP")"
     if [ "$BEFORE_FAV" != "$AFTER_FAV" ]; then
-        log "收藏切换生效（entry_id=$TOP $BEFORE_FAV→$AFTER_FAV）"
+        log "收藏切换生效（entry_id=$TOP ${BEFORE_FAV}→${AFTER_FAV}）"
     else
-        fail "收藏未切换（entry_id=$TOP）"
+        fail "收藏未切换（entry_id=${TOP}）"
     fi
 
     LIVE="$(db_count_live)"
@@ -216,18 +216,18 @@ for round in $(seq 1 "$ROUNDS"); do
     LIVE2="$(db_count_live)"
     DELETED2="$(db_count_deleted)"
     if [ "$LIVE2" -eq $((LIVE - 1)) ] && [ "$DELETED2" -eq $((DELETED + 1)) ]; then
-        log "删除生效（live $LIVE→$LIVE2）"
+        log "删除生效（live ${LIVE}→${LIVE2}）"
     else
-        fail "删除未生效（live $LIVE→$LIVE2 deleted $DELETED→$DELETED2）"
+        fail "删除未生效（live ${LIVE}→$LIVE2 deleted ${DELETED}→${DELETED2}）"
     fi
     hotkey '["cmd","z"]'
     sleep 0.6
     LIVE3="$(db_count_live)"
     DELETED3="$(db_count_deleted)"
     if [ "$LIVE3" -eq "$LIVE" ] && [ "$DELETED3" -eq "$DELETED" ]; then
-        log "撤销生效（live 恢复 $LIVE3）"
+        log "撤销生效（live 恢复 ${LIVE3}）"
     else
-        fail "撤销未恢复（live $LIVE3 deleted $DELETED3）"
+        fail "撤销未恢复（live $LIVE3 deleted ${DELETED3}）"
     fi
 
     press space

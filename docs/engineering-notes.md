@@ -39,7 +39,7 @@ Phase 1 同步 hash + 缩略图（fit 进显示框 920×200px = 460×100pt @2×�
 
 ### 内存治理（0.99.10）
 
-1. 启动不做基线剪贴板读取——monitor 的 changeCount seed 已防止重启重复捕获，删除该读取消除了每次启动解码当前剪贴板图片的 ~65MB 滞留（`clipboard_init` 曾用 arboard 解码，实测空剪贴板启动 15MB vs 截图在板 93MB）。
+1. 启动不做基线剪贴板读取——monitor 的 changeCount seed 已防止重启重复捕获，删除该读取消除了每次启动解码当前剪贴板图片的 ~65MB 滞留（`clipboard_init_with_threshold_and_favorites` 曾用 arboard 解码，实测空剪贴板启动 15MB vs 截图在板 93MB）。
 2. 图片捕获不走 arboard（其 macOS 实现只读 `public.tiff`，22.5MB/张），改由 `macos::pasteboard_image_data()` 按 PNG→TIFF→JPEG→GIF→WebP→BMP 顺序取第一个存在的全分辨率表示（只按类型优先级，不比较各表示的体积）（截图 PNG 仅 ~1MB）+ `image` crate 解码（CFData 释放后大块滞留 OS 不回收——实测 `malloc_zone_pressure_relief` 对之无效，故无此调用）。
 3. rgba 以所有权移入 Phase 2（零拷贝，原 `to_vec()` 16MB/张）。
 4. Phase 2 编码输出复用全局 scratch（`backend::ImageEncodeScratchGuard`，跨捕获保留容量，消灭每次 8MB 倍增 realloc 链；RAII drop 时若容量超过 64MB 保留上限则整池归还——一次超大图编码不得把峰值容量钉到进程退出）。
@@ -52,7 +52,7 @@ Phase 1 同步 hash + 缩略图（fit 进显示框 920×200px = 460×100pt @2×�
 
 **释放侧对称（0.99.26-dev）**：claim 过的大缓冲释放前必须 `mark_pages_reusable`，否则脏页滞留 footprint——paste/undo 的 DB blob、`pasteboard_image_data` 原始字节、大文本 String（`load_text_by_db_id` 源头统一 claim）分别由 `MarkImageBlobsReusableOnDrop`/`MarkBlobReusableOnDrop`/`MarkStringReusableOnDrop`（backend.rs）守卫覆盖全部返回路径（原文此处写作 `MarkEntryBlobsReusableOnDrop`，该类型不存在，已按实际守卫名修正）。实测 A/B：捕获 2880×1800 截图后旧构建后台 79.6MB 永久钉住，新构建峰值 48.4MB → 空闲 28–32MB 稳定、连续捕获零累积。
 
-**init 失败分级（0.100.12-dev；0.105.4-dev 扩展为 1/0/-1/-2，详见「init 失败分级（0.105.4-dev）」）**：`clipboard_init` 返回 1/0/-1——`-1` 仅在 `SQLITE_CORRUPT`/`SQLITE_NOTADB` 时返回，表示永久性失败；Swift 侧收到 -1 置 `databaseCorrupt`、停止 5s 重试循环，弹 NSAlert「备份并重建 / 退出」，热键按下也会重弹该对话框而非显示空列表。`clipboard_recover_corrupt_db` 把 `history.db{,-wal,-shm}` 整组改名为 `history.db.corrupt-<secs>{,-wal,-shm}`——WAL/SHM 必须一起移走，否则旧 WAL 会回放到新库上再次损坏。仅在 init 返回 -1 后调用（此时无 backend 持有连接）。
+**init 失败分级（0.100.12-dev；0.105.4-dev 扩展为 1/0/-1/-2，详见「init 失败分级（0.105.4-dev）」）**：`clipboard_init_with_threshold_and_favorites` 返回 1/0/-1/-2——`-1` 仅在 `SQLITE_CORRUPT`/`SQLITE_NOTADB` 时返回，表示永久性失败；Swift 侧收到 -1 置 `databaseCorrupt`、停止 5s 重试循环，弹 NSAlert「备份并重建 / 退出」，热键按下也会重弹该对话框而非显示空列表。`clipboard_recover_corrupt_db` 把 `history.db{,-wal,-shm}` 整组改名为 `history.db.corrupt-<secs>{,-wal,-shm}`——WAL/SHM 必须一起移走，否则旧 WAL 会回放到新库上再次损坏。仅在 init 返回 -1 后调用（此时无 backend 持有连接）。
 
 **单实例检查时机（0.100.12-dev）**：SwiftUI 在任何 `NSApplicationDelegate` 回调之前就求值 `MenuBarExtra` body，`HotkeyManager.shared` 随之注册 Carbon 热键；因此单实例检查放在 `applicationDidFinishLaunching`/`WillFinishLaunching` 都太晚——重复实例会先注册热键，导致主实例（或自身）报 `-9878 eventHotKeyExistsErr`。现放在 `App.init()`（`AppDelegate.terminateIfDuplicateInstance`），实测重复实例在 `HotkeyManager init started` 之前退出。Carbon 注册遇 -9878 退避重试 5 次（0.5s 递增），耗尽后若 `AXIsProcessTrusted()` 为 false（NSEvent 兜底同样失效）才弹提示。
 
@@ -124,7 +124,7 @@ NSAccessibilityEntryPointValueForAttribute → AccessibilityNode.accessibilityLa
 
 ## 捕获正确性
 
-- **db_id 不变量（幽灵条目根修，0.99.13）**：内存条目的 `db_id` 必须指向 DB 中该条目的行，且赋值必须按内容身份匹配、绝不按头部位置——文本捕获曾用 `hist.get_mut(0)` 无条件写头部条目：并发 select-and-paste/undo 在锁间隙把别的条目移到头部时，本次捕获条目 db_id 保持 0（列表可见但无法预览/粘贴/删除被拒），头部条目被指向他人行，后续删除会误删该条目的行（symptom：DB 主表+FTS 双查无此文本、entry_id 连续缺失）。修复：`history::assign_db_id_by_text_hash` 按 hash 匹配赋值（与图片 Phase 2 对称），3 个回归测试覆盖头部竞争/头部正常/无匹配 no-op。配套：Rust eprintln 此前被 launchd 丢弃——AppDelegate 启动 `dup2` stderr → `/tmp/copyattach_debug.log`，Rust 侧失败从此可见。
+- **db_id 不变量（幽灵条目根修，0.99.13）**：内存条目的 `db_id` 必须指向 DB 中该条目的行，且赋值必须按内容身份匹配、绝不按头部位置——文本捕获曾用 `hist.get_mut(0)` 无条件写头部条目：并发 select-and-paste/undo 在锁间隙把别的条目移到头部时，本次捕获条目 db_id 保持 0（列表可见但无法预览/粘贴/删除被拒），头部条目被指向他人行，后续删除会误删该条目的行（symptom：DB 主表+FTS 双查无此文本、entry_id 连续缺失）。修复：写库统一走 `history::publish_persisted_entry`——按内容保留身份（`preserve_history_identity`），再用该次 INSERT 返回的 row_id 写 db_id 并按 (timestamp, row_id) 插入（与图片 Phase 2 对称）；回归测试 `test_out_of_order_image_commit_keeps_snapshot_and_database_in_sync`、`test_persist_row_id_points_at_history_row` 覆盖乱序提交与行号回填。配套：Rust eprintln 此前被 launchd 丢弃——AppDelegate 启动 `dup2` stderr → `/tmp/copyattach_debug.log`，Rust 侧失败从此可见。
 - **db_id 写穿的锁契约（0.101.8-dev）**：任何「写 DB 行 → 把行号写进内存条目」的路径必须**持 DB 锁跨过内存写**。粘贴路径曾是唯一例外（`persist_entry_to_db` 提交后释放 DB 锁、再单独 `add_to_history`）：同内容并发写者（monitor 捕获 / 图片 Phase 2——两者都被粘贴的 DB 锁挡住，粘贴一释放就立刻拿到锁）可在两步之间 INSERT 新行、去重掉粘贴刚写的行，其按 hash 的赋值先写进内存，随后又被粘贴迟到的内存写穿用**已删除**的行号覆盖 → 内存条目指向不存在的行（列表可见、预览/粘贴/删除全失败，DB 侧留一行孤儿）。窗口极窄（仅当粘贴线程在 DB 解锁与 history 加锁之间被抢占时才成立），故表现为「偶发一次、长期不复现」；8/30 的 db_id=1153 幽灵条目即此。四类写者（文本捕获、图片 Phase 2、undo、粘贴）现全部满足该契约。
 - **删除路径的身份移除（0.101.9-dev）**：`clipboard_delete_by_id` 的「DB 删行 → 内存移除」两步之间不持锁，而 `add_to_history` 会保留重捕获条目的 entry_id——期间同内容被再次复制时，新捕获条目继承了被删条目的 entry_id，step 5 按 entry_id 的 retain 会把它一并删掉（列表里刚复制的内容消失、DB 留一行孤儿，重启后才回来）。修复：移除条件改为 (entry_id, db_id) 双重匹配（`history::remove_deleted_entry`）——被删的行号才是「被删条目」的身份，重捕获已指向另一行；3 个回归测试覆盖并发重捕获/正常删除/无匹配 no-op。刻意不做「先移出内存再删 DB」的重排：失败路径会让条目在列表里闪现后回来。
 - **Suppress re-capture**：select_and_paste 先通过 `pasteboard_event_lock` + `pending_self_write` 标记自身的粘贴板写入，监控线程发现匹配的 changeCount 时跳过。不依赖内容比对。
@@ -132,7 +132,7 @@ NSAccessibilityEntryPointValueForAttribute → AccessibilityNode.accessibilityLa
 - **undo 删除（软删除，0.109.2 起）**：通过 `clipboard_last_restored_id()` 精确定位恢复项，避免监控线程插入竞争。撤销栈**由数据库派生**（`clipboard_deleted` 侧表），没有内存栈与临时文件：深度受保留期 `UNDO_RETENTION_SECS`(7 天) + 可配置上限约束。上限是单个 i64（`clipboard_meta.undo_budget_bytes`，键名沿用）：`>0` 字节预算、`<0` 条数上限（`-N`）、`0` 不限制；默认 `-1`（1 条），设置页可选「1 条 / 16MB / 64MB / 256MB / 不限制」。`purge_expired_deleted_rows` 执行这两项清理（启动一次 + 每次删除后一次），**上限作为参数传入**而不是从全局读——两个调用方必须共用同一策略，参数化也让 DB 级测试不必依赖 backend 单例。
   - **淘汰必须在删除前告知**：`pending_undo_evictions` 预测「如果现在删掉这一条，会挤掉几条更早的撤销项」，`clipboard_undo_eviction_preview` 把它暴露给 Swift。**只能事前算**：一旦删除执行，被淘汰的行已经被 sweep 删掉，事后无从报告。预测与真实 sweep 在字节模式下共用同一个 `collect_evictions`（都按 `deleted_at` 升序累积到 excess 覆盖为止），条数模式下预测用 `count_deleted_rows(cutoff)+1-cap`、sweep 用 `collect_item_evictions` 取最早的 `depth-cap` 条，两者由 `test_ffi_delete_obeys_the_item_limit` 钉住。预演本身在删除热路径上（每次删除一次查询 + 一次行载荷计价）：`bench_side_table_growth` 实测（debug 单测，release 只更快）0.014 ms（侧表 0 条）→ 0.25 ms（300 条 / 60 MB）→ **2.0 ms（2400 条 / 481 MB）**，远低于一帧。
   - **恢复备份必须清空侧表**：侧表按 `clipboard_deleted.row_id == clipboard_history.id` 寻址，而覆盖恢复会按归档自己的 id 重写 `clipboard_history`。残留侧表行因此指向一条**不同的、刚恢复的**条目——实测（先导出备份 → 删除一条 → 恢复该备份）被删条目在恢复后直接不可见，⌘Z 还会把它硬删掉去复活恢复前的旧行。所以覆盖恢复与 `clipboard_clear_history` 都在同一事务里清空 `clipboard_deleted`。
-  - **磁盘回收只能靠 VACUUM**：SQLite 删除行只把页放进 freelist，**文件永不自行缩小**。实测真实库 507MB / 活行载荷 71MB / freelist 433MB。`auto_vacuum=INCREMENTAL` 在本机 SQLite 3.54 + WAL 下每次只回收 **1 页**（实测 51257→51256），等于无效；只有完整 `VACUUM` 有效（实测 200MB 全删后 → 0MB）。因此 `spawn_compaction_if_fragmented` 在启动时（后台线程、持 DB 锁、freelist ≥ 10000 页且占比 ≥ 20% 才动手）跑一次 VACUUM + `wal_checkpoint(TRUNCATE)`。失败只记日志、下次启动重试——压缩是优化，没有任何不变量依赖它成功。
+  - **磁盘回收（incremental auto-vacuum）**：SQLite 删除行只把页放进 freelist，文件不会自动缩小。`open_db` 设置 `PRAGMA auto_vacuum = INCREMENTAL`，旧库由 `convert_to_incremental_auto_vacuum` 转换；启动时 `spawn_compaction_if_fragmented` 在后台（freelist ≥ 1024 页）按每批 1024 页调用 `reclaim_free_pages` 持续回收，freelist ≥ 10000 页且占比 ≥ 20% 的旧库先转 incremental。失败只记日志、下次启动重试——压缩是优化，没有任何不变量依赖它成功。
   - **为什么是侧表而不是 `clipboard_history` 上的列**：`UPDATE clipboard_history SET deleted_at=?` 必须重写整行，图片行的 PNG+缩略图 blob 会被 SQLite 读出来再写回。实测（34 条 demo 库、3 张 ~4MB 截图）删除 34 条后 `Writable regions` 的 `written` 涨 **24.7MB** 且 `PRAGMA shrink_memory` 不回落；改成侧表后同样操作 `written` **+0KB**（`resident` 也只 +96KB）。侧表一行是 3 个整数，删除永不触碰载荷行。
   - **撤销路径的内存**：读回一条载荷（`claim_pages`）→ 插入新行（`insert_entry_to_db`）→ `delete_matching_entry` 去重 → 删掉旧行与侧表行 → 按 `was_favorite` 恢复收藏。`DeletedBody` 的 `Drop` 对每条退出路径都 `mark_pages_reusable`。实测 34 条全撤销：`written` **+32KB**，`resident` +28MB 但全部落在 `Malloc Large (Reusable)`（可回收、不计入 footprint），再连做 3 轮删除/撤销 `written` 恒定 352K（零累积）——即一次性解码高水位，不是泄漏。
   - **撤销用「插入新行 + 删旧行」而不是「清标记」**：列表按 `timestamp` 排序，恢复的条目必须像「刚用过」一样排到顶部；而插入路径自带 dedup + trim，所以「删除期间同内容被再次复制」会收敛成一行（旧实现不去重，撤销后重启会看到两行重复）。
@@ -200,7 +200,7 @@ NSAccessibilityEntryPointValueForAttribute → AccessibilityNode.accessibilityLa
 - **按键导航的锚定位置必须自己算**（0.111.11）：`scrollRowToVisible` 在两个方向上不对称——向下时它把行停在底边（每次 `+29pt`），向上时只要行「已可见」就什么都不做。于是 ↑ 导航时选中行从底部一路漂到日期头洞里才被修正一次，视觉上就是「一上一下」。修法：`scrollRowToVisible` 之后统一按 `rowRect.minY - topHoleHeight` 重设 clip origin（**不能用滚动前的 `visible.minY` 算 delta**，那会按旧锚点回推，造成每步多跳一格）。实测（屏幕截图逐帧量选中 pill 顶边）：修前向上每一步 `origin` 不变、pill 从 595 漂到 44；修后三个方向连续 12 步 pill 坐标全为 0 变化，pill 固定在 164（向上）/1306（向下）。
 
 
-未实测：真实触控板双指横滑切标签（合成事件不进手势路径）；引导聚光灯 / 快捷槽位盘在原生行上的几何表现。旧 SwiftUI 列表代码（`ItemRowView`、`RowFramePreferenceKey`、`popupContextMenuNotification` 解析、`DateSeparatorView`）已于 0.111.4 删除，`DayGroup` 拆到独立文件。
+未实测：真实触控板双指横滑切标签（合成事件不进手势路径）；引导聚光灯 / 快捷槽位盘在原生行上的几何表现。原生列表实现在 0.111.15 被移除，弹窗回到 SwiftUI `ScrollView + LazyVStack`；`ItemRowView.swift`、`DateSeparatorView.swift` 仍在当前代码中。本节是 0.111.4 时期的历史记录。
 
 ### 弹窗开合缩放不能走 SwiftUI `scaleEffect`（0.111.4）
 
@@ -277,7 +277,9 @@ PopupHostingView 的 `.scrollWheel` local monitor 在 ScrollView 消费事件之
 
 **设置页里的二级弹层（`settingsPanel`）不能在关闭动画时继续用 `.sheet`**：SwiftUI 的 `.sheet` 在 macOS 上是一个 `SheetPresentationWindow`，出场走系统 ~270ms 弹簧，实测它对 `animationBehavior`、`NSWindowResizeTime` 与 `ReduceMotion` 全部无感（改窗口属性后录屏仍逐帧渐变）。现在 `SwiftApp/Settings/SheetDismissHelper.swift` 的 `settingsPanel(isPresented:content:)` 在 `ReduceMotion.isOn` 时改走 `WindowPanelPresenter`（`NSViewRepresentable` + `NSHostingController` + `NSPanel`：`.titled/.closable/.fullSizeContentView`、隐藏标题栏、`isOpaque=false`、`backgroundColor` alpha 0.001、`animationBehavior = .none`、`orderFrontRegardless()` 后 `makeKey()`），开关关闭时仍用原生 `.sheet`。**面板里必须铺 `NSVisualEffectView`（`.underWindowBackground` + `.behindWindow`）**：第一版直接把 hosting view 当 `contentView`，透明面板让深色主题的文字浮在桌面背景上、几乎看不清；设置主窗也是同样的材质栈，两者才一致。实测（100fps 录屏、裁剪到面板矩形逐帧比对）：开关开时打开与关闭各只有 1 帧变化；开关关时同一个弹层打开占约 21 帧、关闭约 70 帧，即原生动画确实恢复。无法关闭动画的只有系统自绘表面：快捷槽位的 `.popover` 与 `NSMenu`。
 
-## 许可证体系
+## 许可证体系（已归档）
+
+> 本节记录 v0.107.10 及以前的商业版实现，相关符号（`LicenseManager`、`LicenseGateView` 等）已不在当前代码树；v0.108.0 起免费开源，G011 禁止重新引入。下文仅作历史参考。
 
 - **激活庆祝时序**（三方协作）：激活成功且从未许可→有许可时，`LicenseManager.perform` 设置 `celebration` 并调 `licenseCelebrationDidStart()`，暂不关窗；`LicenseGateView` 观察到 celebration 后隐藏表单、窗口内播 `LicenseCelebrationView`（约 2s）；结束后 `finishCelebration()` → `AppDelegate.licenseCelebrationFinished()` 只启动 Rust 后端、不关窗——门禁回到激活确认视图，用户手动关闭（已许可时关闭不退出）。`startEntitlementTimer` 在 celebration 期间跳过维护续租。
 - **在线状态轮询（仅试用/订阅）**：每 120s 向 `POST /v1/licenses/status` 或 `POST /v1/trials/status` 查询（无需签名）。后台暂停/撤销/到期在 ≤2 分钟内生效。**永久许可证不安排任何周期性检查**——签名 + 设备绑定即权威，`apply()` 时 `nextRefreshAt`/`nextStatusCheckAt` 置 nil。**关键约定**：只有服务器明确返回非活跃状态才降级；`not_found` 和网络失败一律忽略，离线 Lease 仍权威，不惩罚用户。
@@ -307,7 +309,7 @@ COPYATTACH_LICENSE_PUBLIC_KEY='<production Ed25519 public key>' \
 
 ### 钥匙串弹窗
 
-钥匙串条目（Lease + 设备密钥，svce=`com.example.copyattach.licensing`）按创建应用的代码签名授权。**必须用正式签名身份构建**：ad-hoc 签名的 cdhash 每次构建都变，导致每次重开 App 都弹钥匙串授权（可能弹两次）。用正式身份后首次启动点一次「始终允许」即永久免弹。build.sh 自动用 `security find-identity` 找 Apple Development 身份，找不到可用身份时仅可新建或替换 ad-hoc 产物，已有正式签名包会保留。
+钥匙串条目（Lease + 设备密钥，svce=`com.example.copyattach.licensing`）按创建应用的代码签名授权。**必须用正式签名身份构建**：ad-hoc 签名的 cdhash 每次构建都变，导致每次重开 App 都弹钥匙串授权（可能弹两次）。用正式身份后首次启动点一次「始终允许」即永久免弹。`build.sh` 自动用 `security find-identity -v -p codesigning` 并按 `Developer ID Application|Apple Development` 过滤取第一个匹配身份（与 CI 同一套规则），找不到可用身份时仅可新建或替换 ad-hoc 产物，已有正式签名包会保留。
 
 ### GitHub Actions 分发
 
@@ -330,7 +332,7 @@ CI（`.github/workflows/build.yml`）已修复的关键坑：
 ## init 失败分级（0.105.4-dev）
 
 **问题**：`open_db()` 返回 `Option<Connection>`，把「文件只读 / 权限拒绝 / 磁盘满 / 路径打不开」与「busy / locked 瞬态」
-一律压成 `None` → `clipboard_init` 统一返回 0 → Swift 无限 5s 重试，用户看不到任何原因。
+一律压成 `None` → `clipboard_init_with_threshold_and_favorites` 统一返回 0 → Swift 无限 5s 重试，用户看不到任何原因。
 P0 崩溃（FFI 未初始化 panic）正发生在这个「重试中但弹窗可开」的状态里。
 
 **修复**：`src/db/schema.rs` 新增 `DbFailure { Transient, PermanentEnvironment, Corrupt }` 与
@@ -342,7 +344,7 @@ P0 崩溃（FFI 未初始化 panic）正发生在这个「重试中但弹窗可�
 | `ReadOnly` / `CannotOpen` / `PermissionDenied` / `DiskFull` | PermanentEnvironment | 文件是好的，环境不行；重试无用 |
 | `DatabaseBusy` / `DatabaseLocked` / `SystemIoFailure` / 其他 | Transient | 重试可能成功 |
 
-`clipboard_init` 返回码（与 Swift `StartResult` 一一对应）：`1` started ／ `0` retryable（冷却重试）／
+`clipboard_init_with_threshold_and_favorites` 返回码（与 Swift `StartResult` 一一对应）：`1` started ／ `0` retryable（冷却重试）／
 `-1` corrupt（备份重建对话框）／ **`-2` permanentEnvironment**（新，弹「无法读写 + 重试/退出」，**不提供重建** ——
 数据库完好，重建会毁掉好数据去掩盖一个可修的环境问题）。
 
@@ -403,11 +405,11 @@ db.write after recovery: 1        <- 恢复后捕获写入正常
 
 - **代码事实**：`backend()` 在 `OnceLock` 未初始化时 `expect` panic；它被 ~30 个 `extern "C"` 入口调用。
   Rust panic 跨 `extern "C"` 无法 unwind，运行时报 `panic in a function that cannot unwind` → **abort（SIGABRT）**。
-- **可达性（代码 + 运行证据）**：`clipboard_init` 受 entitlement 门控，失败返回 0 时 Swift 进入 `retryable`
+- **可达性（代码 + 运行证据）**：`clipboard_init_with_threshold_and_favorites` 受 entitlement 门控，失败返回 0 时 Swift 进入 `retryable`
   重试循环，而 `togglePopup()` 只在 `databaseCorrupt` 时拦截——`retryable` 状态下弹窗仍可打开，
   `setPopupVisible(true) → refresh() → clipboard_get_count()` 即命中 panic。实测日志中确有 
   `failed to create table: attempt to write a readonly database` → `will retry` → 之后仍收到 `HistoryPopupWindow.show()`。
-- **实测复现**：对一个**未调用 `clipboard_init`** 的进程直接调用 FFI（C 程序链接产物 dylib）：
+- **实测复现**：对一个**未调用 `clipboard_init_with_threshold_and_favorites`** 的进程直接调用 FFI（C 程序链接产物 dylib）：
   `clipboard_get_count` / `clipboard_get_item_type` / `clipboard_get_image_thumb_by_db_id` 均 `EXIT=134`（SIGABRT）。
 - **修复**：删除 panicking `backend()`（编译期强制所有调用点处理未初始化），全部改为 `try_backend()` + 文档化哨兵值。
   **实测**：同一 C harness 修复后 `EXIT=0`，分别返回 `0` / `-1` / `NULL`。
@@ -499,9 +501,6 @@ Rust 侧的发布照旧保留：让该变更在有 waiter 时（例如将来设�
 UI 走本地状态即正确；label 又是覆盖式幂等写，懒重载的旧值快照无损。没有可观察收益，故回退，
 不在测试中断言它。
 
-**未改（判定为正确遗漏）**：`history::assign_db_id_by_text_hash` 不发布——文本行的 `db_id` 不进快照
-线格式（`PackedSnapshot.swift` 文本分支不读 `dbId`），UI 看不到，无需发布。
-
 **验证**：`test_history_mutations_publish_a_revision`（`src/tests/backend.rs`）断言「裁剪使
 `HISTORY_REVISION` 前进」与「no-op 阈值变更不得发布」。反向对照：删掉 `if hist.len() != before`
 守卫，测试如期以 `(1 -> 1)` 失败，恢复后通过——证明测试确在检测该缺陷。
@@ -542,7 +541,7 @@ UI 走本地状态即正确；label 又是覆盖式幂等写，懒重载的旧�
 ### ② `entry_id` 会被复用 → 收藏错乱（正确性，非内存）
 
 `favoriteIds` 无裁剪只是表象。实测确认了真正的机制：`entry_id` **可以重复发放**。
-`NEXT_ENTRY_ID` 唯一的初始化点是 `clipboard_init` 的 `prime_entry_id(max_loaded + 1)`，而 `max_loaded` 只来自**本次加载到的行**；
+`NEXT_ENTRY_ID` 唯一的初始化点是 `clipboard_init_with_threshold_and_favorites` 的 `prime_entry_id(max_loaded + 1)`，而 `max_loaded` 只来自**本次加载到的行**；
 清空历史后重启 → 表为空 → `max_loaded = 0` → 新 id 从 1 重新走 → 穿过 `favoriteIds` 里记录的 1228/1286/1477/1483/2141，
 于是**无关的新内容被标成收藏**（实测该 5 个 id 与 `COUNT(*)=1093`、`MIN=304`、`MAX=2395` 的库状态相符）。schema 里 `entry_id` 无 UNIQUE 约束，DB 层不报错。
 
@@ -599,7 +598,7 @@ Rust 侧的「单槽」`IMAGE_DECODE_SCRATCH` 是**复用机会**而非并发上
 苏醒必然意味着某次 release 已把 permit 交给你」的记账后可由构造证明守恒。
 
 **验证（真实 FFI + 真实仪表）**：合成按键无法进入 key window（见下），故直接驱动真实解码路径
-（`clipboard_init` + `clipboard_decode_preview_by_db_id`，跑在真实库副本上），用应用自己的 `rust.preview.decode` span 度量。
+（`clipboard_init_with_threshold_and_favorites` + `clipboard_decode_preview_by_db_id`，跑在真实库副本上），用应用自己的 `rust.preview.decode` span 度量。
 10 轮：**gate ON 峰值恒为 2**；gate OFF（修复前）为 4–9（均值 6.1）。
 因果用**上限扫描**确认：limit=1→恒 1、limit=2→恒 2、limit=4→恒 4。旁证：OFF 的 p50 也更高（75–91ms vs 71ms），即不受限时互相拖慢。
 

@@ -85,7 +85,7 @@ if launch_isolated; then
     AFTER="$(db_count "$SCRATCH_DATA/history.db")"
     PACED_DELTA=$((AFTER - BEFORE))
     NEWEST="$(sql_scalar "$SCRATCH_DATA/history.db" "SELECT text FROM clipboard_history WHERE entry_type = 0 ORDER BY id DESC LIMIT 1;")"
-    log "节奏捕获增量：$PACED_DELTA（期望 $PACED）"
+    log "节奏捕获增量：${PACED_DELTA}（期望 ${PACED}）"
     if [ "$PACED_DELTA" -ne "$PACED" ]; then
         fail "节奏捕获增量异常，检查忽略规则/前台应用（前台可能命中忽略名单）"
     fi
@@ -109,9 +109,9 @@ if launch_isolated; then
     AFTER="$(db_count "$SCRATCH_DATA/history.db")"
     BURST_DELTA=$((AFTER - BURST_BEFORE))
     NEWEST="$(sql_scalar "$SCRATCH_DATA/history.db" "SELECT text FROM clipboard_history WHERE entry_type = 0 ORDER BY id DESC LIMIT 1;")"
-    log "风暴捕获增量：$BURST_DELTA（时长 ${BURST_DURATION}s，轮询上限约 $BURST_MAX）"
+    log "风暴捕获增量：${BURST_DELTA}（时长 ${BURST_DURATION}s，轮询上限约 ${BURST_MAX}）"
     if [ "$BURST_DELTA" -lt 1 ] || [ "$BURST_DELTA" -gt "$BURST_MAX" ]; then
-        fail "风暴捕获增量超出 500ms 轮询上限：$BURST_DELTA（上限 $BURST_MAX）"
+        fail "风暴捕获增量超出 500ms 轮询上限：${BURST_DELTA}（上限 ${BURST_MAX}）"
     fi
     if [ "$NEWEST" != "$BURST_LAST" ]; then
         fail "最新条目不是最后一条风暴标记：$NEWEST"

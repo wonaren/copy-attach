@@ -203,9 +203,9 @@ else
             sleep 1.5
             AFTER5="$(db_count "$SCRATCH_DATA/history.db")"
             if [ "$AFTER5" -gt "$BEFORE5" ]; then
-                log "释放空间后捕获恢复（$BEFORE5 → $AFTER5）"
+                log "释放空间后捕获恢复（$BEFORE5 → ${AFTER5}）"
             else
-                fail "释放空间后捕获未恢复（$BEFORE5 → $AFTER5）"
+                fail "释放空间后捕获未恢复（$BEFORE5 → ${AFTER5}）"
             fi
             quit_isolated
             run_invariants "$SCRATCH_DATA/history.db" rest || fail "磁盘写满后不变量失败"

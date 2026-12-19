@@ -94,11 +94,11 @@ if [ "$SKIP_RUST" -eq 0 ]; then
         set -e
         if [ "$rc" -ne 0 ]; then
             FAILS=$((FAILS + 1))
-            warn "第 $run 次失败（累计 $FAILS）"
+            warn "第 $run 次失败（累计 ${FAILS}）"
         fi
     done
     if [ "$FAILS" -ne 0 ]; then
-        fail "真实路径测试 $FAILS/$RUST_RUNS 次失败（失败率 $FAILS/$RUST_RUNS）"
+        fail "真实路径测试 $FAILS/$RUST_RUNS 次失败（失败率 $FAILS/${RUST_RUNS}）"
     else
         log "真实路径测试 $RUST_RUNS/$RUST_RUNS 通过"
     fi

@@ -23,6 +23,15 @@ pub(crate) fn open_preferences() {
         .spawn();
 }
 
+pub(crate) const PASTEBOARD_IMAGE_UTIS: [&std::ffi::CStr; 6] = [
+    c"public.png",
+    c"public.tiff",
+    c"public.jpeg",
+    c"com.compuserve.gif",
+    c"org.webmproject.webp",
+    c"com.microsoft.bmp",
+];
+
 pub(crate) fn pasteboard_image_data() -> Option<Vec<u8>> {
     use objc2::rc::autoreleasepool;
     autoreleasepool(|_| unsafe {
@@ -36,8 +45,7 @@ pub(crate) fn pasteboard_image_data() -> Option<Vec<u8>> {
             return None;
         }
         let nsstr_cls = objc2::runtime::AnyClass::get(c"NSString")?;
-        for uti in [c"public.png", c"public.tiff", c"public.jpeg",
-                    c"com.compuserve.gif", c"org.webmproject.webp", c"com.microsoft.bmp"] {
+        for uti in PASTEBOARD_IMAGE_UTIS {
             let ns_uti: *mut objc2::runtime::NSObject =
                 msg_send![nsstr_cls, stringWithUTF8String: uti.as_ptr()];
             if ns_uti.is_null() {
@@ -453,6 +461,16 @@ mod paste_tests {
     use std::sync::Mutex;
 
     static PASTEBOARD_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn test_pasteboard_image_uti_priority_is_fixed() {
+        let utis: Vec<&str> = PASTEBOARD_IMAGE_UTIS.iter().map(|uti| uti.to_str().unwrap()).collect();
+        assert_eq!(
+            utis,
+            vec!["public.png", "public.tiff", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp", "com.microsoft.bmp"],
+            "image representations are picked by fixed priority, never by size"
+        );
+    }
 
     #[test]
     fn test_set_pasteboard_file_url_roundtrip() {

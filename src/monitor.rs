@@ -394,6 +394,20 @@ fn ingest_decoded_png(
     }
 }
 
+fn consume_self_write(pending: &mut Option<PendingSelfWrite>, change_count: i64) -> bool {
+    match pending.as_ref() {
+        Some(PendingSelfWrite { change_count: expected }) if *expected == change_count => {
+            *pending = None;
+            true
+        }
+        Some(_) => {
+            *pending = None;
+            false
+        }
+        None => false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn clipboard_monitor(
     history: Arc<Mutex<Vec<ClipboardEntry>>>,
@@ -430,18 +444,7 @@ pub(crate) fn clipboard_monitor(
         };
 
         let is_self_write = if let Some(cc) = observed_change_count {
-            let mut pending = pending_self_write.lock().unwrap();
-            match pending.as_ref() {
-                Some(PendingSelfWrite { change_count }) if *change_count == cc => {
-                    *pending = None;
-                    true
-                }
-                Some(_) => {
-                    *pending = None;
-                    false
-                }
-                None => false,
-            }
+            consume_self_write(&mut pending_self_write.lock().unwrap(), cc)
         } else {
             false
         };
@@ -552,6 +555,19 @@ fn next_poll_interval() -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_consume_self_write_matches_change_count_only() {
+        let mut pending = None;
+        assert!(!consume_self_write(&mut pending, 5), "no pending write is never a self write");
+        let mut pending = Some(PendingSelfWrite { change_count: 7 });
+        assert!(consume_self_write(&mut pending, 7), "matching changeCount suppresses the capture");
+        assert!(pending.is_none(), "a match consumes the pending self write");
+        let mut pending = Some(PendingSelfWrite { change_count: 7 });
+        assert!(!consume_self_write(&mut pending, 8), "a different changeCount is a user copy");
+        assert!(pending.is_none(), "a mismatch clears the stale pending self write");
+        assert!(!consume_self_write(&mut pending, 7), "the stale marker cannot suppress later copies");
+    }
 
     #[test]
     fn test_capture_burst_folds_one_copy_into_one_capture() {

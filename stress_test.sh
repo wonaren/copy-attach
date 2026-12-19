@@ -3,10 +3,10 @@
 #
 # 用法：
 #   完整测试：   bash stress_test.sh
-#   快速测试：   bash stress_test.sh --quick        (1000 条)
+#   快速测试：   COUNT=1000 bash stress_test.sh
 #   仅生成数据： bash stress_test.sh --generate-only (10000 条)
 #   仅采集指标： bash stress_test.sh --measure-only  (使用现有 DB)
-#   自定义：     bash stress_test.sh --count 1000 --text-ratio 0.5
+#   自定义：     COUNT=1000 TEXT_RATIO=0.5 bash stress_test.sh
 #
 # 前提条件：
 #   - Rust 工具链
@@ -34,11 +34,21 @@ h1()   { echo; echo "═══════════════════�
 
 cleanup() {
     log "清理..."
+    killall CopyAttach 2>/dev/null || true
     if [ -f "$BACKUP_DB" ]; then
         log "恢复原始 DB"
-        mv "$BACKUP_DB" "$DB_PATH"
+        rm -f "$DB_PATH-wal" "$DB_PATH-shm"
+        sqlite3 "$BACKUP_DB" ".backup '$DB_PATH'"
+        local before after
+        before=$(sqlite3 "$BACKUP_DB" "select count(*) from clipboard_history;")
+        after=$(sqlite3 "$DB_PATH" "select count(*) from clipboard_history;")
+        if [ "$before" = "$after" ]; then
+            log "原始 DB 已恢复（行数一致：${after}）"
+        else
+            log "恢复行数不一致：$before -> $after"
+        fi
+        rm -f "$BACKUP_DB"
     fi
-    killall CopyAttach 2>/dev/null || true
 }
 
 # ─── 确保退出时恢复 ──────────────────────────────────────────────────────────
@@ -89,17 +99,34 @@ fi
 
 if [ "$1" = "--measure-only" ]; then
     STRESS_DB="$DB_PATH"
-    log "使用现有 DB: $DB_PATH"
+    SKIP_DEPLOY=1
+    log "使用现有 DB: ${DB_PATH}（跳过备份 / 部署 / 恢复）"
 fi
 
 # ─── 3. 备份并替换 DB ───────────────────────────────────────────────────────
 
 h1 "Phase 3: Deploy test database"
-log "备份原始 DB → ${BACKUP_DB}"
-cp "$DB_PATH" "$BACKUP_DB" 2>/dev/null || log "(无原始 DB，跳过备份)"
-
-log "部署测试 DB"
-cp "$STRESS_DB" "$DB_PATH"
+if [ "${SKIP_DEPLOY:-0}" -eq 0 ]; then
+    killall CopyAttach 2>/dev/null || true
+    sleep 1
+    if [ -f "$DB_PATH" ]; then
+        log "备份原始 DB → ${BACKUP_DB}"
+        sqlite3 "$DB_PATH" ".backup '$BACKUP_DB'"
+        BEFORE_ROWS=$(sqlite3 "$DB_PATH" "select count(*) from clipboard_history;")
+        BACKUP_ROWS=$(sqlite3 "$BACKUP_DB" "select count(*) from clipboard_history;")
+        if [ "$BEFORE_ROWS" != "$BACKUP_ROWS" ]; then
+            log "备份行数不一致：$BEFORE_ROWS -> $BACKUP_ROWS"
+            exit 1
+        fi
+        log "备份行数一致：$BACKUP_ROWS"
+    else
+        log "(无原始 DB，跳过备份)"
+    fi
+    log "部署测试 DB"
+    sqlite3 "$STRESS_DB" ".backup '$DB_PATH'"
+else
+    log "跳过备份与部署（--measure-only）"
+fi
 DB_SIZE=$(stat -f%z "$DB_PATH" 2>/dev/null || stat -c%s "$DB_PATH" 2>/dev/null)
 log "DB 大小: $(echo "scale=2; $DB_SIZE/1048576" | bc) MB"
 echo "DB Size: $(echo "scale=2; $DB_SIZE/1048576" | bc) MB" >> "$REPORT"

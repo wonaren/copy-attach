@@ -19,7 +19,7 @@
 
 - 任何写库实测前先在线备份，并核对行数与当前库一致；测试结束必须换回并再次核对。
 - GUI 一律使用真实 `HOME`；不启动第二个实例；不用覆盖的 `HOME` 启动 GUI。
-- 数据隔离使用 `COPYATTACH_DATA_DIR=/tmp/copyattach-stress/...` 启动隔离实例：真实库只做备份、不被写入，测试库跑完即丢弃。
+- `scripts/stress/*_suite.sh` 用 `COPYATTACH_DATA_DIR=/tmp/copyattach-stress/...` 启动隔离实例：真实库只做备份、不被写入。`stress_test.sh` 的 Phase 3 会先用 `sqlite3 .backup` 备份真实库并核对行数，再把压测库 `.backup` 部署到真实 DB 路径做真实启动测量，`trap` 清理时换回并再次核对行数；`--measure-only` 不做备份与部署。
 - 观测动作不得改变被测对象：不做轮询式建连、不额外起进程、不在测量时打开压力面板。
 - 冷启动测量必须等待一次性元数据迁移完成（日志出现 `metadata migration complete`）后再开始；迁移期间的开合、缩略图、内存数字只作为「升级瞬时项」单独记录。实测未等迁移时缩略图 p95 345–640ms，迁移后 20.5–22.6ms。
 - 失败必须留证据：命令、日志片段、崩溃报告路径、SQL 对账结果。
@@ -37,7 +37,7 @@
 
 ### S1 数据与持久化
 
-- 现有 `stress_test.sh --quick` 与完整 10k；新增 50k 行混合数据集
+- 现有 `COUNT=1000 bash stress_test.sh` 与完整 10k；新增 50k 行混合数据集
 - FTS 边界：1/2 字符查询、>512K 字符长文、纯符号/换行/emoji、同内容 1000 次去重
 - 图片：200 张 5K 截图、50MB 图片、GIF/WebP/BMP/TIFF、0 字节/损坏 PNG
 - 清理：阈值被收藏 + 快捷槽位占满、收藏数超过阈值、连续复制新内容
@@ -149,4 +149,4 @@ bash scripts/stress/soak_suite.sh --hours 8      # 8 小时长跑（期间真实
 - GUI 自动化：允许使用 cua-driver / 辅助功能驱动点击与按键
 - 网络故障注入：本地代理模拟，不改系统 hosts
 - 更新包签名校验尚未实现：本轮记为已知失败项，不阻塞其他套件
-- 脚本落点：`scripts/stress/`，并扩展 `stress_test.sh` 的套件参数
+- 脚本落点：`scripts/stress/`（`rust_suite.sh` / `data_suite.sh` / `ui_suite.sh` / `race_suite.sh` / `fault_suite.sh` 等）；`stress_test.sh` 只有 `COUNT` / `TEXT_RATIO` / `--measure-only` / `--generate-only`，没有套件参数

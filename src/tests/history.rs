@@ -1,5 +1,6 @@
-use crate::history::{add_to_history, remove_deleted_entry};
+use crate::history::{add_to_history, publish_persisted_entry, remove_deleted_entry};
 use crate::types::ClipboardEntry;
+use std::collections::HashSet;
 use super::{make_image, make_test_image_rgba, make_text};
 
 #[test]
@@ -98,6 +99,38 @@ fn test_add_to_history_preserves_custom_label_on_recapture() {
     assert_eq!(hist.len(), 1, "deduplicated to 1 entry");
     assert_eq!(hist[0].entry_id(), original_id, "preserved original stable ID");
     assert_eq!(hist[0].custom_label(), "Production API Key", "preserved custom label across re-capture");
+}
+
+#[test]
+fn test_publish_persisted_entry_uses_row_id_and_sorted_position() {
+    let mut hist = vec![make_text("newer", 300), make_text("older", 100)];
+    let middle = make_text("middle", 200);
+    let expected_id = middle.entry_id();
+    publish_persisted_entry(&mut hist, middle, 42, &HashSet::new());
+    assert_eq!(hist.len(), 3);
+    assert_eq!(hist[0].label(), "newer");
+    let ClipboardEntry::Text { id, db_id, .. } = &hist[1] else { panic!("expected text entry") };
+    assert_eq!(*id, expected_id);
+    assert_eq!(*db_id, 42, "db_id must come from the INSERT row id, not the head position");
+    assert_eq!(hist[2].label(), "older");
+}
+
+#[test]
+fn test_publish_persisted_entry_removes_stale_rows_and_orders_same_second_by_row_id() {
+    let mut stale = make_text("stale", 200);
+    if let ClipboardEntry::Text { db_id, .. } = &mut stale {
+        *db_id = 7;
+    }
+    let mut kept = make_text("kept", 200);
+    if let ClipboardEntry::Text { db_id, .. } = &mut kept {
+        *db_id = 9;
+    }
+    let mut hist = vec![kept, stale];
+    let mut removed = HashSet::new();
+    removed.insert(7);
+    publish_persisted_entry(&mut hist, make_text("fresh", 200), 12, &removed);
+    let rows: Vec<(String, i64)> = hist.iter().map(|entry| (entry.label().to_string(), entry.db_id())).collect();
+    assert_eq!(rows, vec![("fresh".to_string(), 12), ("kept".to_string(), 9)]);
 }
 
 #[test]

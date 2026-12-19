@@ -29,7 +29,7 @@ if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
 save_clipboard_text
 
 copy_db_into_scratch "$DB"
-log "源库：$DB（version=$(sql_scalar "$DB" 'PRAGMA user_version;') rows=$(db_count "$DB")）"
+log "源库：${DB}（version=$(sql_scalar "$DB" 'PRAGMA user_version;') rows=$(db_count "$DB")）"
 
 if [ "$PREMIGRATE" -eq 1 ]; then
     launch_isolated
@@ -48,9 +48,9 @@ for round in $(seq 1 "$ROUNDS"); do
     APP="$APP" LOG="$LOG" bash "$STRESS_ROOT/perf/collect.sh" smoke "$SMOKE" >/dev/null 2>&1 || true
     OUT="$RUN_DIR/perf-round-$round.md"
     if APP="$APP" LOG="$LOG" bash "$STRESS_ROOT/perf/collect.sh" analyze "$START_MS" >"$OUT" 2>&1; then
-        log "round $round：perf VALID"
+        log "round ${round}：perf VALID"
     else
-        warn "round $round：perf 未通过（$OUT）"
+        warn "round ${round}：perf 未通过（${OUT}）"
     fi
     grep -E "thumb\.|thumbnail decode" "$OUT" | sed 's/^/  /' | tee -a "$REPORT"
 done

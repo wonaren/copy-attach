@@ -23,7 +23,7 @@ if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
 save_clipboard_text
 
 copy_db_into_scratch "$DB"
-log "源库：$DB（version=$(sql_scalar "$DB" 'PRAGMA user_version;') rows=$(db_count "$DB")）"
+log "源库：${DB}（version=$(sql_scalar "$DB" 'PRAGMA user_version;') rows=$(db_count "$DB")）"
 launch_isolated
 wait_migration_if_needed
 mem_checkpoint "启动后"

@@ -261,7 +261,7 @@ fn test_image_dimensions_are_not_searchable_via_insert_path() {
     let rgba = make_test_image_rgba(64, 48, 7);
     let entry = make_image(&rgba, 64, 48, 900);
     let png = crate::image::encode_png(64, 48, &rgba).unwrap();
-    let thumb = crate::image::create_thumbnail(64, 48, &rgba).unwrap();
+    let thumb = crate::image::create_thumbnail_fast(64, 48, &rgba).unwrap();
     let (tw, th) = match &entry {
         ClipboardEntry::Image { thumb_width, thumb_height, .. } => (*thumb_width, *thumb_height),
         _ => unreachable!("make_image must produce an image entry"),

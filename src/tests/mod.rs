@@ -1,7 +1,7 @@
 use crate::backend::new_entry_id;
 use crate::db::{ensure_history_table, insert_entry_to_db};
 use crate::history::add_to_history;
-use crate::image::{create_thumbnail, image_hash};
+use crate::image::{create_thumbnail_fast, image_hash};
 use crate::types::ClipboardEntry;
 use rusqlite::Connection;
 
@@ -47,7 +47,7 @@ fn assign_row_ids(hist: &mut [ClipboardEntry]) {
 
 fn make_image(data: &[u8], w: u32, h: u32, ts: u64) -> ClipboardEntry {
     let hash = image_hash(data, w, h);
-    let thumb = create_thumbnail(w, h, data).unwrap();
+    let thumb = create_thumbnail_fast(w, h, data).unwrap();
     ClipboardEntry::Image {
         id: new_entry_id(),
         width: w,

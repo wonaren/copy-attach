@@ -66,17 +66,22 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
 
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Guardrails
+        run: bash scripts/guardrails.sh
 
-      - name: Run tests
-        run: cargo test
+      - name: Guardrails selftest
+        run: bash scripts/guardrails.sh --selftest
+
+      - name: Verify rust (guardrails + clippy + test) with receipt
+        run: bash scripts/verify.sh rust --claim "CI lint ${GITHUB_SHA}"
 
   # ──────────────────────────────────────────────
   # 构建 app bundle + 打包 DMG

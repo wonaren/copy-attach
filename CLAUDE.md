@@ -4,6 +4,16 @@ CopyAttach 是一个 macOS 剪贴板历史管理器：Rust 后端（cdylib）+ S
 
 本文件只放规则、不变量和「不要做」。实测数据、机制细节与事故记录在 `docs/engineering-notes.md`（末尾「从 CLAUDE.md 移入的细节」一节保存了本文件精简前的原文）。
 
+## 验证与验收（先读）
+
+完整体系见 `docs/verification.md`；功能 → 用户路径 → 证据对照见 `docs/feature-map.md`。
+
+- **验证是主流程，不是收尾**：能机检的规则进 `scripts/guardrails.sh` 或回归测试，机检不了的才留在文字里。废弃写法直接删除，不留示例。
+- **主张分级**：只能写「假设」「已实现」「已实测」。「已修复 / 已确认 / 原因就是 X」只属于已实测，且必须附证据块：改动前失败 + 改动后成功 + 命令 + 产物（`proof/<时间>-<scope>/manifest.md`）。没有证据块就写「已实现，未实测」。
+- **按变更类型取证**：用 `bash scripts/verify.sh <scope> --claim "…"` 生成收据；按 `docs/verification.md` 的矩阵取最低证据等级（E0 静态 → E1 测试 → E2 真实路径 → E3 GUI / 性能 / 内存）。收据必须 COMPLETE（退出码 3 = 证据未齐，不能算已实测），并附改动前后的观察。达到即停，只有被证伪才升级。
+- **纠正 → 检查**：每次用户纠正或事故复盘，同一次改动内必须落成 `scripts/guardrails.sh` 的一条检查、一个回归测试，或一次让错误写不出来的结构 / API 改造，并删除旧写法。只加文字规则不算修完。
+- **不重复深挖**：先跑检查与已有套件，不用推理代替命令输出，不临场重造已有验证路径；新实验固化成脚本或测试。
+
 ## 行为约定
 
 - **构建后必须重启 APP**：`pkill -f 'CopyAttach.app/Contents/MacOS/CopyAttach'; open "CopyAttach.app"`
@@ -33,12 +43,15 @@ CopyAttach 是一个 macOS 剪贴板历史管理器：Rust 后端（cdylib）+ S
 ./build.sh                             # 构建全部（Rust + Swift）并签名
 STRESS=1 ./build.sh                    # 编译 stress-test 特性
 cargo build --release                  # 仅 Rust
-cargo test                             # 默认特性 200 个用例（3 个 #[ignore]）
+cargo test                             # 默认特性 204 个用例（3 个 #[ignore]）
 cargo test test_add_text_item          # 按名称匹配
+bash scripts/guardrails.sh             # 静态不变量检查（秒级，每次改动）
+bash scripts/verify.sh <scope> --claim "…"  # 按变更类型跑 E0–E3 / 套件并写 proof/ 收据，见 docs/verification.md
 bash stress_test.sh                    # 压测编排，COUNT=1000 快速；仅解析 --measure-only / --generate-only
-bash scripts/stress/rust_suite.sh      # 综合压测/竞态/故障/长跑，见 docs/stress-test-plan.md
-bash scripts/stress/ui_suite.sh
-bash check_push.sh                     # 推送/发版前 11 项门禁（含 clippy + test）
+bash scripts/stress/rust_suite.sh      # 真实路径删除/撤销 + 不变量对账
+bash scripts/stress/data_suite.sh      # 数据集 / 捕获 / 弹窗开合
+bash scripts/stress/ui_suite.sh        # GUI 交互（cua-driver）
+bash check_push.sh                     # 推送/发版前 12 项门禁（含 guardrails + clippy + test）
 tail -f /tmp/copyattach_debug.log      # Swift + Rust 统一日志
 ```
 
@@ -175,8 +188,10 @@ macOS 15.0+、Xcode 16+（macOS SDK 15.0）、Rust 1.75+、Swift 6+。
 
 ## 相关文档
 
+- `docs/verification.md`：验证与验收体系（主张分级、证据等级、变更类型 → 证据矩阵、纠正 → 检查闭环）
+- `docs/feature-map.md`：功能 → 用户路径 → 代码入口 → 验收证据
 - `docs/engineering-notes.md`：所有子系统的原理、实测数据与修复史
-- `docs/design-batch-drag.md`：批量拖拽设计
-- `docs/design-pin.md`：钉图设计
+- `docs/design-batch-drag.md`：批量拖拽设计（历史；行号已漂移，以代码为准）
+- `docs/design-pin.md`：钉图设计（历史；捏合缩放已重新加入，以代码为准）
 - `docs/stress-test-plan.md`：压测、竞态、故障注入与长跑验收门槛
 - `docs/perf-instrumentation.md`：流畅度仪表

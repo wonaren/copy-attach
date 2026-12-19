@@ -1,6 +1,3 @@
-#[cfg(test)]
-use image::imageops::FilterType;
-
 pub(crate) fn encode_png_into(width: u32, height: u32, rgba_bytes: &[u8], output: &mut Vec<u8>) -> Option<()> {
     use image::{ImageBuffer, Rgba};
     let img = ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(width, height, rgba_bytes)?;
@@ -57,13 +54,6 @@ pub(crate) fn decode_png_rgba8_into(png: &[u8], out: &mut Vec<u8>) -> Option<(u3
     Some((w, h))
 }
 
-#[cfg(test)]
-pub(crate) fn create_thumbnail(
-    width: u32, height: u32, rgba_bytes: &[u8],
-) -> Option<(Vec<u8>, u32, u32)> {
-    create_thumbnail_with_filter(width, height, rgba_bytes, FilterType::Lanczos3)
-}
-
 pub(crate) fn create_thumbnail_fast(
     width: u32, height: u32, rgba_bytes: &[u8],
 ) -> Option<(Vec<u8>, u32, u32)> {
@@ -96,23 +86,6 @@ pub(crate) fn thumbnail_target_dims(width: u32, height: u32) -> Option<(u32, u32
         (f64::from(width) * scale).round().max(1.0) as u32,
         (f64::from(height) * scale).round().max(1.0) as u32,
     ))
-}
-
-#[cfg(test)]
-fn create_thumbnail_with_filter(
-    width: u32, height: u32, rgba_bytes: &[u8],
-    filter: FilterType,
-) -> Option<(Vec<u8>, u32, u32)> {
-    use image::{ImageBuffer, Rgba};
-    let (new_w, new_h) = match thumbnail_target_dims(width, height) {
-        Some(d) => d,
-        None => return encode_png(width, height, rgba_bytes).map(|d| (d, width, height)),
-    };
-    let img = ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(width, height, rgba_bytes)?;
-    let thumb = image::imageops::resize(&img, new_w, new_h, filter);
-    let mut output = Vec::new();
-    thumb.write_to(&mut std::io::Cursor::new(&mut output), image::ImageFormat::Png).ok()?;
-    Some((output, new_w, new_h))
 }
 
 pub(crate) fn image_hash(data: &[u8], width: u32, height: u32) -> u64 {

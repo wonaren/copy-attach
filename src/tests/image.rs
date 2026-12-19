@@ -1,4 +1,4 @@
-use crate::image::{create_thumbnail, decode_png, encode_png, encode_png_into, image_hash};
+use crate::image::{create_thumbnail_fast, decode_png, encode_png, encode_png_into, image_hash};
 use crate::types::ClipboardEntry;
 use super::{make_image, make_test_image_rgba, make_text};
 
@@ -66,22 +66,22 @@ fn test_decode_png_rgba8_into_rejects_other_formats() {
 #[test]
 fn test_create_thumbnail_fits_display_box() {
     let rgba = make_test_image_rgba(4000, 100, 150);
-    let (_, tw, th) = create_thumbnail(4000, 100, &rgba).expect("flat thumbnail");
+    let (_, tw, th) = create_thumbnail_fast(4000, 100, &rgba).expect("flat thumbnail");
     assert_eq!(tw, crate::image::THUMB_BOX_W, "a 40:1 source is width-bounded");
     assert!(th <= crate::image::THUMB_BOX_H);
 
     let rgba = make_test_image_rgba(1920, 1080, 150);
-    let (_, tw, th) = create_thumbnail(1920, 1080, &rgba).expect("screenshot thumbnail");
+    let (_, tw, th) = create_thumbnail_fast(1920, 1080, &rgba).expect("screenshot thumbnail");
     assert!(tw <= crate::image::THUMB_BOX_W);
     assert_eq!(th, crate::image::THUMB_BOX_H, "a 16:9 source is height-bounded");
 
     let rgba = make_test_image_rgba(1362, 1774, 150);
-    let (_, tw, th) = create_thumbnail(1362, 1774, &rgba).expect("portrait thumbnail");
+    let (_, tw, th) = create_thumbnail_fast(1362, 1774, &rgba).expect("portrait thumbnail");
     assert_eq!(th, crate::image::THUMB_BOX_H, "a portrait source is height-bounded");
     assert!(tw <= crate::image::THUMB_BOX_W);
 
     let rgba = make_test_image_rgba(200, 100, 150);
-    let (_, tw, th) = create_thumbnail(200, 100, &rgba).expect("identity thumbnail");
+    let (_, tw, th) = create_thumbnail_fast(200, 100, &rgba).expect("identity thumbnail");
     assert_eq!((tw, th), (200, 100), "in-box sources must not be resized");
 }
 

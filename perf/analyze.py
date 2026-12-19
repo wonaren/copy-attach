@@ -11,14 +11,16 @@ Two views of the same file:
   * measurement view - only records at/after --session-start. A measurement
     session is one interaction window; mixing sessions would blend populations.
 
-Validation gates (fail loudly; exit 2 if any fails without --no-strict):
-  G1  self-check verdict present and passing
-  G2  both probe writers reach the file (Swift and Rust)
-  G3  the unconditional self-check overhead is bounded
-  G4  the monotonic clock tracks wall clock (slope ~1, high R^2)
-  G5  every record parses against the declared format version
-  G6  Rust and Swift stamps share one clock domain (cross-language alignment)
-  G7  the enabled hot path's measured formatting cost is bounded
+Validation gates (9 gates; fail loudly; exit 2 if any fails without --no-strict):
+  G1   self-check verdict present and passing
+  G2   both probe writers reach the file (Swift and Rust)
+  G3   the unconditional self-check overhead is bounded
+  G4   the monotonic clock tracks wall clock (slope ~1, high R^2)
+  G5   every record parses against the declared format version
+  G5b  every record declares a supported format version
+  G6   Rust and Swift stamps share one clock domain (cross-language alignment)
+  G7   the enabled hot path's measured formatting cost is bounded
+  G8   the disabled instrumentation path is inert (cost bounded)
 """
 
 import argparse

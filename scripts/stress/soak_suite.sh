@@ -62,7 +62,7 @@ mem_row() {
         echo "cpu=$(ps -o %cpu= -p "$ISOLATED_PID" 2>/dev/null | tr -d ' ')"
         echo '```'
     } >> "$REPORT"
-    log "内存 $label：$line"
+    log "内存 ${label}：$line"
 }
 
 h1 "S7 长跑：$(printf '%.2f' "$HOURS") 小时，间隔 ${INTERVAL}s，开合 ${OPS} 次/轮，重启间隔 ${RESTART_EVERY}s"
@@ -92,7 +92,7 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
 
     NOW="$(date +%s)"
     ROWS="$(db_count "$SCRATCH_DATA/history.db")"
-    log "轮次 $CYCLE：rows=$ROWS remaining=$((DEADLINE - NOW))s"
+    log "轮次 ${CYCLE}：rows=$ROWS remaining=$((DEADLINE - NOW))s"
 
     if [ "$NOW" -ge "$NEXT_MEM" ]; then
         mem_row "第 $(( (NOW - RUN_START_EPOCH) / 3600 ))h"

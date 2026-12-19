@@ -1,6 +1,6 @@
 use crate::backend::new_entry_id;
 use crate::history::add_to_history;
-use crate::image::{create_thumbnail, create_thumbnail_fast, encode_png, image_hash};
+use crate::image::{create_thumbnail_fast, encode_png, image_hash};
 use crate::types::ClipboardEntry;
 use rusqlite::Connection;
 use super::{create_bench_table, estimate_vec_heap, format_bytes};
@@ -50,19 +50,18 @@ fn benchmark_images() {
     println!("══════════════════════════════════════════════════════════════════════════════════════\n");
 
     println!(
-        "{:<28} | {:<14} | {:<14} | {:<14} | {:<14} | {:<12} | {:<12} | {:<12}",
+        "{:<28} | {:<14} | {:<14} | {:<14} | {:<12} | {:<12} | {:<12}",
         "Resolution",
         "PNG size",
         "Thumb size",
         "Encode time",
-        "Thumb(L3)",
         "Thumb(CR)",
         "Hash time",
         "Total sync"
     );
     println!(
-        "{:-<28}-+-{:-<14}-+-{:-<14}-+-{:-<14}-+-{:-<14}-+-{:-<12}-+-{:-<12}-+-{:-<12}",
-        "", "", "", "", "", "", "", ""
+        "{:-<28}-+-{:-<14}-+-{:-<14}-+-{:-<14}-+-{:-<12}-+-{:-<12}-+-{:-<12}",
+        "", "", "", "", "", "", ""
     );
 
     let mut encoded_samples: Vec<EncodedSample> = Vec::new();
@@ -78,11 +77,6 @@ fn benchmark_images() {
         let png = encode_png(w, h, &rgba).expect("bench: PNG encode failed");
         let encode_time = encode_start.elapsed();
 
-        let l3_start = std::time::Instant::now();
-        let _thumb_l3 = create_thumbnail(w, h, &rgba)
-            .expect("bench: L3 thumbnail failed");
-        let l3_time = l3_start.elapsed();
-
         let cr_start = std::time::Instant::now();
         let thumb_cr = create_thumbnail_fast(w, h, &rgba)
             .expect("bench: CR thumbnail failed");
@@ -92,12 +86,11 @@ fn benchmark_images() {
         let total_sync = hash_time + cr_time;
 
         println!(
-            "{:<28} | {:<14} | {:<14} | {:<14?} | {:<14?} | {:<12?} | {:<12?} | {:<12?}",
+            "{:<28} | {:<14} | {:<14} | {:<14?} | {:<12?} | {:<12?} | {:<12?}",
             label,
             format_bytes(png.len()),
             format_bytes(thumb_data.len()),
             encode_time,
-            l3_time,
             cr_time,
             hash_time,
             total_sync,

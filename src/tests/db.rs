@@ -563,7 +563,7 @@ fn test_image_hash_migration_recomputes_stable_hash() {
     let expected = crate::image::image_hash(&rgba, 8, 8);
     let img = make_image(&rgba, 8, 8, 100);
     let png = crate::image::encode_png(8, 8, &rgba).unwrap();
-    let thumb = crate::image::create_thumbnail(8, 8, &rgba).unwrap();
+    let thumb = crate::image::create_thumbnail_fast(8, 8, &rgba).unwrap();
     let (tw, th) = match &img {
         ClipboardEntry::Image { thumb_width, thumb_height, .. } =>
             (*thumb_width, *thumb_height),

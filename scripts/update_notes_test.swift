@@ -4,39 +4,63 @@ import ObjectiveC
 func debugLog(_ message: String) {}
 
 private final class UpdateResponses: URLProtocol, @unchecked Sendable {
+    enum FeedMode: String { case ok, status503, invalidXML, timeout }
+
     private static let lock = NSLock()
     nonisolated(unsafe) private static var requests: [String] = []
+    nonisolated(unsafe) private static var mode: FeedMode = .ok
 
+    static func setMode(_ newMode: FeedMode) { lock.withLock { mode = newMode } }
+    static func resetRequests() { lock.withLock { requests = [] } }
     static var paths: [String] { lock.withLock { requests } }
+
+    private static let feedPath = "/wonaren/copy-attach/releases.atom"
+
+    private static let feedXML = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <link rel="alternate" type="text/html" href="https://github.com/wonaren/copy-attach/releases/tag/v0.111.1"/>
+        <content type="html">Notes A</content>
+      </entry>
+      <entry>
+        <link rel="alternate" type="text/html" href="https://github.com/wonaren/copy-attach/releases/tag/v0.111.2"/>
+        <content type="html">   </content>
+      </entry>
+    </feed>
+    """
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
-    override func startLoading() {
-        let url = request.url!
-        Self.lock.withLock { Self.requests.append(url.path) }
-        guard url.host == "api.github.com" else {
-            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
-            return
-        }
-        let body: String
-        let status: Int
-        switch url.lastPathComponent {
-        case "v0.111.1": (status, body) = (200, #"{"body":"Notes A"}"#)
-        case "v0.111.2": (status, body) = (503, "")
-        case "v0.111.3": (status, body) = (200, #"{"body":""}"#)
-        case "v0.111.4": (status, body) = (200, "invalid JSON")
-        case "v0.111.5":
-            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
-            return
-        default:
-            preconditionFailure("Unexpected notes request: \(url)")
-        }
-        let response = HTTPURLResponse(url: url, statusCode: status,
+    private func respond(status: Int, body: String) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: status,
                                        httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func startLoading() {
+        let url = request.url!
+        let snapshot: (FeedMode, String, String) = Self.lock.withLock {
+            Self.requests.append("\(url.host ?? "")\(url.path)")
+            return (Self.mode, url.host ?? "", url.path)
+        }
+        guard snapshot.1 == "github.com", snapshot.2 == Self.feedPath else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        switch snapshot.0 {
+        case .timeout:
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+        case .status503:
+            respond(status: 503, body: "")
+        case .invalidXML:
+            respond(status: 200, body: "not xml")
+        case .ok:
+            respond(status: 200, body: Self.feedXML)
+        }
     }
 
     override func stopLoading() {}
@@ -88,28 +112,39 @@ struct UpdateNotesTest {
         defaults.removeObject(forKey: UpdateBadge.pendingNotesKey)
         let downloader = UpdateDownloader()
         var failures: [String] = []
-        for patch in [1, 2, 1, 3, 1, 4, 1, 5] {
-            let version = "0.111.\(patch)"
-            downloader.startDownload(version: version)
+        let cases: [(version: String, mode: UpdateResponses.FeedMode, expected: String?)] = [
+            ("0.111.1", .ok, "Notes A"),
+            ("0.111.2", .ok, nil),
+            ("0.111.3", .ok, nil),
+            ("0.111.4", .status503, nil),
+            ("0.111.5", .invalidXML, nil),
+            ("0.111.1", .timeout, nil),
+        ]
+        for testCase in cases {
+            UpdateResponses.resetRequests()
+            UpdateResponses.setMode(testCase.mode)
+            defaults.removeObject(forKey: UpdateBadge.pendingVersionKey)
+            defaults.removeObject(forKey: UpdateBadge.pendingNotesKey)
+            downloader.startDownload(version: testCase.version)
             downloader.startDownload(version: "0.111.99")
             let deadline = ContinuousClock.now + .seconds(3)
             while downloader.phase.isBusy && ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            precondition(UpdateResponses.paths.contains { $0.hasSuffix("/v\(version)") },
-                         "The real notes request did not reach the test transport")
+            let paths = UpdateResponses.paths
+            precondition(paths.contains("github.com/wonaren/copy-attach/releases.atom"),
+                         "The real notes feed request did not reach the test transport")
+            precondition(paths.count == 3,
+                         "Expected feed, GitHub asset and Lanzou requests for \(testCase.version), got \(paths)")
             guard case .failed = downloader.phase else {
                 preconditionFailure("Package requests must fail before installation")
             }
-            let expected = patch == 1 ? "Notes A" : nil
             let actual = defaults.string(forKey: UpdateBadge.pendingNotesKey)
-            if actual != expected {
-                failures.append("v\(version): expected \(String(describing: expected)), got \(String(describing: actual))")
+            if actual != testCase.expected {
+                failures.append("\(testCase.version) [\(testCase.mode.rawValue)]: expected \(String(describing: testCase.expected)), got \(String(describing: actual))")
             }
             precondition(defaults.string(forKey: UpdateBadge.pendingVersionKey) == nil)
         }
-        precondition(UpdateResponses.paths.count == 24,
-                     "Expected notes, Lanzou and GitHub requests for each attempt")
         downloader.phase = .installing
         defaults.set("Installing notes", forKey: UpdateBadge.pendingNotesKey)
         downloader.startDownload(version: "0.111.99")
@@ -119,7 +154,7 @@ struct UpdateNotesTest {
             failures.forEach { print("FAIL: \($0)") }
             return 1
         }
-        print("PASS: real startDownload path clears stale notes after HTTP, empty-body, JSON and timeout failures; successful notes and busy downloads are preserved")
+        print("PASS: real startDownload path reads the releases.atom feed, keeps matching notes, and clears stale notes after empty, missing, HTTP, XML and timeout failures; busy downloads are preserved")
         return 0
     }
 }

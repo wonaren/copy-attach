@@ -103,7 +103,7 @@ db_count() {
 
 backup_real_db() {
     BACKUP_PATH=""
-    [ -f "$REAL_DB" ] || { warn "真实库不存在：$REAL_DB"; return 0; }
+    [ -f "$REAL_DB" ] || { fail "真实库不存在：${REAL_DB}（真实路径套件需要一个现有库；先启动一次 App 或明确使用隔离数据目录）"; return 1; }
     mkdir -p "$BACKUP_DIR"
     local target="$BACKUP_DIR/stress_before_${RUN_ID}.db"
     local before after
@@ -115,7 +115,7 @@ backup_real_db() {
         return 1
     fi
     BACKUP_PATH="$target"
-    log "真实库已备份：$target（$after 行）"
+    log "真实库已备份：${target}（$after 行）"
 }
 
 copy_db_into_scratch() {
@@ -129,7 +129,7 @@ copy_db_into_scratch() {
         fail "测试库复制行数不一致：$expected -> $actual"
         return 1
     fi
-    log "测试库已就位：$SCRATCH_DATA（$actual 行）"
+    log "测试库已就位：${SCRATCH_DATA}（$actual 行）"
 }
 
 log_size() {
@@ -156,14 +156,14 @@ launch_isolated() {
     ISOLATED_PID=$!
     LAUNCH_LOG_OFFSET="$offset"
     if ! wait_log_line "$offset" "Initialization complete" 30; then
-        fail "隔离实例启动超时（pid=$ISOLATED_PID）"
+        fail "隔离实例启动超时（pid=${ISOLATED_PID}）"
         return 1
     fi
     if ! kill -0 "$ISOLATED_PID" 2>/dev/null; then
         fail "隔离实例启动后立即退出"
         return 1
     fi
-    log "隔离实例已启动：pid=$ISOLATED_PID，数据目录=$SCRATCH_DATA"
+    log "隔离实例已启动：pid=${ISOLATED_PID}，数据目录=$SCRATCH_DATA"
 }
 
 wait_migration_if_needed() {
@@ -172,9 +172,9 @@ wait_migration_if_needed() {
     case "$version" in
         0|1|2|3)
             if wait_log_line "$LAUNCH_LOG_OFFSET" "metadata migration complete" 180; then
-                log "元数据迁移完成（启动前 version=$version）"
+                log "元数据迁移完成（启动前 version=${version}）"
             else
-                warn "元数据迁移等待超时（version=$version）"
+                warn "元数据迁移等待超时（version=${version}）"
             fi
             ;;
     esac

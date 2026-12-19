@@ -114,7 +114,7 @@ python3 perf/analyze.py /tmp/copyattach_debug.log --session-start "$START" --jso
 辅助脚本 `perf/collect.sh`：
 
 ```
-perf/collect.sh launch     # 停止旧实例并用 COPYATTACH_PERF=1 启动，等到「新 pid」的自检通过
+perf/collect.sh launch     # 用 open + PerfTracing 偏好启动（经 launchd，不继承沙箱），等到「新 pid」的自检通过
 perf/collect.sh quit
 perf/collect.sh smoke N    # 通过 open（真实 reopen 路径）开合弹窗 N 次
 perf/collect.sh begin      # 打印会话起点 wall-ms

@@ -61,20 +61,22 @@ cmd_launch() {
         exit 1
     fi
     [ -x "$BIN" ] || { echo "missing binary: $BIN" >&2; exit 1; }
-    # Also persist the preference: the self-healing single-instance path (and
-    # any later `open`) re-reads it, whereas a direct-launch env var lives only
-    # in that one process. HOME is left untouched (keychain!).
+    # Persist the preference and launch through launchd (`open`), never by
+    # running the binary directly: a direct child inherits the caller's sandbox,
+    # cannot write the real DB, and leaves the backend stuck in retry.
     defaults write cc.wonaren.copyattach PerfTracing -bool true
-    # Launch the binary directly so it inherits COPYATTACH_PERF; `open` does not
-    # forward the shell environment.
-    COPYATTACH_PERF=1 nohup "$BIN" >/dev/null 2>&1 &
-    local pid=$!
-    echo "launched pid $pid"
-    sleep 0.5
-    if ! kill -0 "$pid" 2>/dev/null; then
-        echo "process exited immediately (duplicate instance or crash)" >&2
+    open "$APP"
+    local pid="" deadline=$(( $(date +%s) + 10 ))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        pid="$(pgrep -f "$BIN" | head -1 || true)"
+        [ -n "$pid" ] && break
+        sleep 0.1
+    done
+    if [ -z "$pid" ]; then
+        echo "process did not start within 10s" >&2
         exit 5
     fi
+    echo "launched pid $pid"
     wait_for_verdict "$pid"
 }
 
