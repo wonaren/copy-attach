@@ -1,0 +1,39 @@
+---
+title: "粘贴队列 用户视角"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 空闲
+    lg1: 已选
+    lg2: 派发中
+    lg3: 完成
+  }
+  class lg0 teal
+  class lg1 blue
+  class lg2 orange
+  class lg3 purple
+  s0: 空闲
+  s1: 已选 1 项
+  s2: 已选 2 项
+  s3: 派发中 还剩 1 项
+  s4: 派发中 还剩 2 项
+  s5: 全部粘贴完成
+  [*] --> s0
+  s0 --> s1: 按 #8984;C 选中或取消
+  s1 --> s0: 按 Esc 或点清空 or 按 #8984;C 选中或取消
+  s1 --> s2: 按 #8984;C 选中或取消
+  s1 --> s3: 按 Enter 或点开始
+  s2 --> s0: 按 Esc 或点清空
+  s2 --> s1: 按 #8984;C 选中或取消
+  s2 --> s4: 按 Enter 或点开始
+  s3 --> s0: 双击 Esc 退出并清理
+  s3 --> s5: 在目标应用按 #8984;V 粘贴当前项 or 按 #8679;#8984;V 跳过当前项
+  s4 --> s0: 双击 Esc 退出并清理
+  s4 --> s3: 按 #8679;#8984;V 跳过当前项 or 在目标应用按 #8984;V 粘贴当前项
+  s5 --> s0: 完成提示消失
+  class s0 teal
+  class s1 blue
+  class s2 blue
+  class s3 orange
+  class s4 orange
+  class s5 purple

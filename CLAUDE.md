@@ -13,6 +13,7 @@ macOS 15+ 剪贴板历史管理器。Rust cdylib + SQLite → Bridging Header �
 - 开发中只跑相关检查。交付时运行 `bash scripts/verify.sh 功能名或范围 --claim "动作与预期"`。纯文档用 `docs`，验证工具用 `tools`，纯 Rust 逻辑用 `rust`。用户路径按功能地图，跨路径取所需证据并集。新功能同步 `docs/feature-map.md`。
 - 先看摘要，失败只读对应日志。退出 3 按提示 `append` 补缺口，已有收据先 `check`。相同输入与已通过步骤不重跑，除非结论被证伪或属于必要的重复实验。并发和竞态至少 8 轮，报告失败率。
 - `COMPLETE` 仅表示所选范围的检查和材料齐全。逐项核对主张，`accept` 必须记录前后命令、观察和重复轮数。达到标准即停。命令、适用范围与证据要求见 `docs/verification.md`。
+- 用户可见状态机的改动用 `/statechart`（`bash scripts/statechart.sh`）把 TLA+ 模型画成状态图，对照截图或录屏核对；模型与渲染结果在 `docs/statecharts/`，它不能代替真实 App 路径。
 
 ### 推导不等于验证
 

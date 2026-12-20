@@ -6,7 +6,8 @@ CopyAttach.app/
 .build/
 .vscode/
 .idea/
-.agents/
+.agents/*
+!.agents/skills/
 
 # Build artifacts (DMGs), but keep the packaging script
 build/
@@ -17,7 +18,8 @@ AppIcon.iconset/
 assets/AppIcon.icns
 
 # User-local Claude Code config (permissions, environment-specific)
-.claude/
+.claude/*
+!.claude/skills/
 
 # License server secrets + runtime DB (dev signing private key, activation/lease records)
 data/
@@ -70,3 +72,6 @@ demo-data/
 
 
 proof/
+
+# statechart 运行产生的 TLC 日志（图表与报告入库）
+docs/statecharts/rendered/*/tlc*.out

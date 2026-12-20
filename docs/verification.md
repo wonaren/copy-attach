@@ -37,6 +37,8 @@ E2/E3 都包含 Rust 检查。运行 GUI 的套件前构建当前 App。以 `bas
 
 `tools` 范围还会穷举粘贴队列的抽象状态，检查队列唯一性、顺序、终止状态和事件监听器生命周期。它是状态模型证据，不能代替真实 App 路径。支持场景的 UI 套件会读取功能配置中的 `scenario`，只运行对应的搜索、收藏、预览、队列或弹窗段落。尚未自动化的功能明确标成 `manual`，不会伪装成已覆盖。
 
+用户可见的状态机也可以用 pstack 的 `statechart` 技能建模：TLA+ 规则和用户语言视图放在 `docs/statecharts/<功能>/`，生成的 Mermaid 状态图和报告放在 `docs/statecharts/rendered/<功能>/`，用来对照截图和录屏。用 `/statechart` 或 `bash scripts/statechart.sh` 运行，见 [状态图说明](statecharts/README.md)。它检查模型规则，不能代替真实 App 路径。
+
 ## 续跑和验收
 
 以修改队列跳过为例，先跑 `bash scripts/verify.sh 粘贴队列 --claim "按 ⇧⌘V 跳过第二条，目标应用只收到第一、三条"`。未提供 `--with-suites` 时不会运行真实路径套件。它会构建 App 并提示缺项。按输出把收据所在目录赋给 `D`，取证放在该目录或临时目录，避免证据本身改变工作区。

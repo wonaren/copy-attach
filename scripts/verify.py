@@ -116,6 +116,7 @@ def steps(scope, suites, feature=""):
     if scope == "tools":
         yield "e1-guardrails-test", ["bash", "scripts/guardrails.sh", "--selftest"]
         yield "e1-state-model", ["python3", "scripts/models/paste_queue_model.py"]
+        yield "e1-statechart", ["bash", "scripts/check_statechart.sh"]
         yield "e1-verify-test", ["python3", "scripts/test_verify.py"]
     elif scope != "docs":
         yield "e0-clippy", ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
