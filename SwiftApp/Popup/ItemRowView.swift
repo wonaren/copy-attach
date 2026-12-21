@@ -180,7 +180,8 @@ struct ItemRowView: View {
         }
         .padding(.horizontal, 2)
         .padding(.vertical, 3)
-        .animation(ReduceMotion.animation(.easeOut(duration: 0.1)), value: isSelected)
+        .animation(ReduceMotion.animation(.spring(response: 0.18, dampingFraction: 0.82, blendDuration: 0)),
+                   value: isSelected)
         .animation(ReduceMotion.animation(.easeOut(duration: 0.15)), value: isFavorite)
         .animation(ReduceMotion.animation(.easeOut(duration: 0.15)), value: quickSlot)
         .animation(ReduceMotion.animation(.easeOut(duration: 0.15)), value: item.hasCustomLabel)

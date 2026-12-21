@@ -5,6 +5,23 @@ import os
 
 private let thumbnailDecodeSlots = DispatchSemaphore(value: 4)
 
+private final class DecodeCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
 struct RowThumbnailBox: Sendable, Equatable {
     let widthPx: Int
     let heightPx: Int
@@ -546,12 +563,13 @@ class ClipboardBackend {
         return thumbnailCache.object(forKey: NSNumber(value: dbId))
     }
 
-    private nonisolated static func decodeThumbnail(dbId: Int, box: RowThumbnailBox) async -> NSImage? {
+    private nonisolated static func decodeThumbnail(dbId: Int, box: RowThumbnailBox,
+                                                    cancel: DecodeCancellation) async -> NSImage? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let perfQueue = PerfSpan.start("swift", "thumb.queue_wait")
                 while thumbnailDecodeSlots.wait(timeout: .now() + 0.05) == .timedOut {
-                    if Task.isCancelled {
+                    if cancel.isCancelled {
                         perfQueue?.end()
                         continuation.resume(returning: nil)
                         return
@@ -559,7 +577,7 @@ class ClipboardBackend {
                 }
                 perfQueue?.end()
                 defer { thumbnailDecodeSlots.signal() }
-                guard !Task.isCancelled else {
+                guard !cancel.isCancelled else {
                     continuation.resume(returning: nil)
                     return
                 }
@@ -611,15 +629,17 @@ class ClipboardBackend {
         Perf.counter("swift", "thumb.cache_miss", 1)
         let perfThumb = PerfSpan.start("swift", "thumb.decode_total")
         if let span = perfThumb { span.val = Int64(dbId) }
-        guard let image = await Self.decodeThumbnail(dbId: dbId, box: box) else {
-            perfThumb?.end()
-            return nil
+        let cancel = DecodeCancellation()
+        let image = await withTaskCancellationHandler {
+            await Self.decodeThumbnail(dbId: dbId, box: box, cancel: cancel)
+        } onCancel: {
+            cancel.cancel()
         }
         perfThumb?.end()
-        guard !Task.isCancelled else { return nil }
+        guard let image else { return nil }
         let px = image.size.width * image.size.height
         thumbnailCache.setObject(image, forKey: key, cost: Int(px) * 4)
-        return image
+        return Task.isCancelled ? nil : image
     }
 
     func clearThumbnailCache() {

@@ -346,7 +346,8 @@ final class UpdateDownloader: NSObject, ObservableObject, URLSessionDownloadDele
         guard totalBytesExpectedToWrite > 0 else { return }
         let progress = min(max(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 0), 1)
         Task { @MainActor in
-            if case .downloading = self.phase {
+            if case .downloading(let current) = self.phase,
+               Int(current * 100) != Int(progress * 100) || progress >= 1 {
                 self.phase = .downloading(progress)
             }
         }

@@ -31,6 +31,7 @@ struct InlineSettingsView: View {
     @State var ignoreShortText = UserDefaults.standard.bool(forKey: "IgnoreShortText")
     @State var shortTextThreshold = UserDefaults.standard.integer(forKey: "ShortTextThreshold") > 0 ? UserDefaults.standard.integer(forKey: "ShortTextThreshold") : 3
     @State var pendingThreshold: Int? = nil
+    @State var storageBreakdown: (text: Int64, image: Int64, undo: Int64)? = ClipboardBackend.shared.getStorageBreakdown()
     @State var thresholdBeforeEdit: Double = 3000
     @State var undoBudgetChoiceCache: UndoBudgetChoice = UndoBudgetChoice.nearest(
         to: ClipboardBackend.shared.undoLimit()

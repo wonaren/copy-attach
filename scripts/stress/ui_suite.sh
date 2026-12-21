@@ -60,7 +60,7 @@ try:
 except Exception:
     sys.exit(0)
 for w in d.get("windows",[]):
-    if w.get("is_on_screen") and abs(w["bounds"]["width"]-500)<2 and abs(w["bounds"]["height"]-720)<20:
+    if w.get("is_on_screen") and abs(w["bounds"]["width"]-500)<2 and 180 <= w["bounds"]["height"] <= 720:
         print(w["window_id"]); break
 '
 }

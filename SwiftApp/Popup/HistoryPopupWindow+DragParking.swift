@@ -99,5 +99,14 @@ extension HistoryPopupWindow {
         pendingParkTargetX = nil
         lastParkTickX = nil
         parkSlideStallTicks = 0
+        cancelFrameAnimation()
+    }
+
+    private func cancelFrameAnimation() {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            ctx.allowsImplicitAnimation = false
+            self.animator().setFrame(self.frame, display: false)
+        }
     }
 }

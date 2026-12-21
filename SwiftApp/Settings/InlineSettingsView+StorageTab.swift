@@ -72,10 +72,13 @@ extension InlineSettingsView {
             }
             .padding(20)
         }
+        .task(id: backend.itemsGeneration) {
+            storageBreakdown = backend.getStorageBreakdown()
+        }
     }
 
     private var storageStatsCard: some View {
-        let storage = backend.getStorageBreakdown()
+        let storage = storageBreakdown
         let textBytes = storage?.text ?? 0
         let imageBytes = storage?.image ?? 0
         let undoBytes = storage?.undo ?? 0

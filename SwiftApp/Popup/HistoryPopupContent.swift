@@ -547,6 +547,7 @@ struct HistoryPopupContent: View {
         .onReceive(NotificationCenter.default.publisher(for: popupWillDismissNotification)) { _ in
             QuickSlotDialWindow.shared.hide()
             closeHoverPreview()
+            popupWindow?.animateContentScale(to: 1.04, response: 0.1, damping: 1)
             withAnimation(ReduceMotion.animation(.easeIn(duration: 0.1))) {
                 isDismissing = true
             }

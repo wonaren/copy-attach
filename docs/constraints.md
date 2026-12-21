@@ -105,6 +105,7 @@ LSUIElement agent app：无 Dock 图标，只有 MenuBarExtra + 浮动 NSPanel�
 - **背景与圆角**：窗口 `backgroundColor` 用 `NSColor(white: 0, alpha: 0.001)`，**不能用 `.clear`**（会丢系统圆角）。圆角交给窗口，不要自己画。`.titled` 窗口要 `hosting.safeAreaRegions = []`，`PopupHostingView.mouseDownCanMoveWindow = false`。
 - **两个背景 token 要一起改**：`popupBackground`（不透明，给有材质垫底的主弹窗）与 `popupBackgroundSolid`（半透明，给无材质的大预览、更新完成窗、引导卡、槽位拨盘）。
 - **无边框预览窗必须保持 `.borderless`**（改 `.titled` 会让弹窗 resign key 而关闭），由 `SquircleMaskView` 自裁。`PreviewShellGeometry.cornerRadius`（20，实测得出）是窗口遮罩与图片下沿的唯一来源；改它前先重测系统窗口圆角。
+- **窗口 frame 动画要能被打断**：`animator().setFrame` 的动画会穿过 `orderOut` 和后续 `setFrame` 继续跑（实测 100→900/0.22s，在 0.05s `orderOut` 后 `setFrame(300)`，最终仍停在 900）。拖动贴边动画和恢复动画同属一条轨道，`resetDragParking()` 必须用 `ctx.duration = 0` + `animator().setFrame(frame)` 提交当前屏上值来取消它；仅清 `pendingParkTargetX` 等模型字段不够。
 - **减弱动态效果**：所有动画走 `Utility/AppleMotion.swift` 的 `ReduceMotion`，不在调用点各写判断；alpha 淡入淡出也要归零。系统值只读 `CFPreferencesCopyAppValue("reduceMotion", "com.apple.universalaccess")`（`NSWorkspace` 与 `@Environment` 的值缓存到进程退出），不依赖通知。`.titled` 窗口在 `orderFront` 前设 `animationBehavior`；frame 动画关闭时直接 `setFrame` 并同步回调；`CABasicAnimation` 时长 0 会被当成 0.25s。设置页二级弹层在开关开启时走 `settingsPanel` 自建 NSPanel（内铺 `NSVisualEffectView`）。
 - **侧边悬浮预览**：鼠标与键盘两条入口由 `HoverPreviewSource` 隔离。键盘轨锚点滞后一帧是常态，**不要在 `scheduleKeyboardPreview` 的「锚点不匹配」分支里加 `closeHoverPreview()`**。mini 的悬停提示用 `PreviewHostingView` 的 NSTrackingArea；展开到 `.large` 在动画 completion 里才安装并 activate。
 - **Esc**：大预览要两步（先关预览再关弹窗）；只有侧边气泡时一步关弹窗；编辑备注或队列非空时先取消该状态。
