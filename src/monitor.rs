@@ -509,7 +509,16 @@ pub(crate) fn clipboard_monitor(
                 crate::debug_log!("CopyAttach: ignored file/icon clipboard content");
                 continue;
             }
-            let text_opt = cb.get_text().ok().or_else(macos::pasteboard_url_string);
+            let mut text_opt = cb.get_text().ok().or_else(macos::pasteboard_url_string);
+            if text_opt.is_none() {
+                for _ in 0..3 {
+                    thread::sleep(Duration::from_millis(10));
+                    text_opt = cb.get_text().ok().or_else(macos::pasteboard_url_string);
+                    if text_opt.is_some() {
+                        break;
+                    }
+                }
+            }
             if let Some(raw_text) = text_opt {
                 let text_guard = crate::backend::MarkStringReusableOnDrop(raw_text);
                 let text = &text_guard.0;
@@ -541,6 +550,9 @@ pub(crate) fn clipboard_monitor(
 }
 
 fn next_poll_interval() -> Duration {
+    if burst_lock().pending_final {
+        return Duration::from_millis(crate::backend::FAST_POLL_INTERVAL_MS);
+    }
     let remaining = &crate::backend::FAST_POLLS_REMAINING;
     let took_fast = remaining
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
@@ -622,6 +634,33 @@ mod tests {
 
         assert!(!burst_continues_previous_change(first + Duration::from_millis(1000)), "a write after the quiet window is a fresh observation");
         assert!(!burst_take_pending_final(first + Duration::from_millis(2000)), "a write that was not folded leaves nothing pending");
+
+        {
+            let mut burst = burst_lock();
+            burst.last_change = None;
+            burst.last_capture = None;
+            burst.pending_final = false;
+        }
+    }
+
+    #[test]
+    fn test_pending_final_keeps_fast_poll_until_quiet() {
+        let _shared = crate::tests::shared_state_guard();
+        crate::backend::FAST_POLLS_REMAINING.store(0, Ordering::Relaxed);
+        {
+            let mut burst = burst_lock();
+            burst.last_change = None;
+            burst.last_capture = None;
+            burst.pending_final = false;
+        }
+        assert_eq!(next_poll_interval(), Duration::from_millis(POLL_INTERVAL_MS), "idle polling stays at the slow interval");
+
+        let first = Instant::now();
+        assert!(!burst_continues_previous_change(first), "the first observed change opens a burst");
+        assert!(burst_continues_previous_change(first + Duration::from_millis(100)), "a quick second write folds");
+        assert_eq!(next_poll_interval(), Duration::from_millis(crate::backend::FAST_POLL_INTERVAL_MS), "a pending final capture keeps fast polling after the burst budget is spent");
+        assert!(burst_take_pending_final(first + Duration::from_millis(400)), "the final folded state is taken once the quiet window expires");
+        assert_eq!(next_poll_interval(), Duration::from_millis(POLL_INTERVAL_MS), "polling returns to the slow interval after the pending capture is consumed");
 
         {
             let mut burst = burst_lock();

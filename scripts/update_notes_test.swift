@@ -47,6 +47,20 @@ private final class UpdateResponses: URLProtocol, @unchecked Sendable {
             Self.requests.append("\(url.host ?? "")\(url.path)")
             return (Self.mode, url.host ?? "", url.path)
         }
+        if snapshot.2 == "/v2/getFileList" {
+            respond(status: 200, body: """
+            {"code":200,"data":[
+                {"fileName":"CopyAttach-0.111.1-macos.zip","fileId":"unknown"},
+                {"fileName":"CopyAttach-10.111.1-macos-arm64.zip","fileId":"wrong-version"},
+                {"fileName":"CopyAttach-0.111.1-macos-x86_64.zip","fileId":"intel"},
+                {"fileName":"CopyAttach-0.111.1-macos-arm64.zip","fileId":"apple"}
+            ]}
+            """)
+            return
+        }
+        if snapshot.2 == "/json/parser" {
+            Self.lock.withLock { Self.requests.append(url.absoluteString) }
+        }
         guard snapshot.1 == "github.com", snapshot.2 == Self.feedPath else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
@@ -89,6 +103,61 @@ struct UpdateNotesTest {
         exit(status)
     }
 
+    private static func writeMachO(_ url: URL, cpuType: UInt32, cpuSubtype: UInt32) throws {
+        let words: [UInt32] = [0xfeedfacf, cpuType, cpuSubtype, 2, 0, 0, 0, 0]
+        let data = words.withUnsafeBufferPointer { Data(buffer: $0) }
+        try data.write(to: url)
+    }
+
+    @MainActor
+    private static func verifyArchitectureValidation(_ downloader: UpdateDownloader) throws {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("copyattach-update-arch-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let app = root.appendingPathComponent("CopyAttach.app", isDirectory: true)
+        let executable = app.appendingPathComponent("Contents/MacOS/CopyAttach")
+        let dylib = app.appendingPathComponent("Contents/Frameworks/libcopy_attach.dylib")
+        try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: dylib.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #if arch(arm64)
+        let hostCPU: UInt32 = 0x0100000c
+        let hostSubtype: UInt32 = 0
+        let otherCPU: UInt32 = 0x01000007
+        let otherSubtype: UInt32 = 3
+        #else
+        let hostCPU: UInt32 = 0x01000007
+        let hostSubtype: UInt32 = 3
+        let otherCPU: UInt32 = 0x0100000c
+        let otherSubtype: UInt32 = 0
+        #endif
+        try writeMachO(executable, cpuType: hostCPU, cpuSubtype: hostSubtype)
+        try writeMachO(dylib, cpuType: hostCPU, cpuSubtype: hostSubtype)
+        try downloader.validatePackageArchitectures(at: app)
+
+        func expectRejected(_ expected: String) {
+            do {
+                try downloader.validatePackageArchitectures(at: app)
+                preconditionFailure("Expected package architecture rejection: \(expected)")
+            } catch let error as UpdateDownloader.UpdateError {
+                precondition(error.errorDescription?.contains(expected) == true,
+                             "Unexpected architecture error: \(error.localizedDescription)")
+            } catch {
+                preconditionFailure("Unexpected architecture error: \(error)")
+            }
+        }
+
+        try writeMachO(dylib, cpuType: otherCPU, cpuSubtype: otherSubtype)
+        expectRejected("架构")
+        try writeMachO(dylib, cpuType: hostCPU, cpuSubtype: hostSubtype)
+        try writeMachO(executable, cpuType: otherCPU, cpuSubtype: otherSubtype)
+        expectRejected("架构")
+        try writeMachO(executable, cpuType: hostCPU, cpuSubtype: hostSubtype)
+        try fm.removeItem(at: dylib)
+        expectRejected("libcopy_attach.dylib")
+        print("PASS: update installer rejects wrong-architecture or missing app binaries")
+    }
+
     @MainActor
     static func run() async throws -> Int32 {
         precondition(Bundle.main.bundleIdentifier == nil)
@@ -111,6 +180,7 @@ struct UpdateNotesTest {
         defaults.removeObject(forKey: UpdateBadge.pendingVersionKey)
         defaults.removeObject(forKey: UpdateBadge.pendingNotesKey)
         let downloader = UpdateDownloader()
+        try verifyArchitectureValidation(downloader)
         var failures: [String] = []
         let cases: [(version: String, mode: UpdateResponses.FeedMode, expected: String?)] = [
             ("0.111.1", .ok, "Notes A"),
@@ -134,8 +204,22 @@ struct UpdateNotesTest {
             let paths = UpdateResponses.paths
             precondition(paths.contains("github.com/wonaren/copy-attach/releases.atom"),
                          "The real notes feed request did not reach the test transport")
-            precondition(paths.count == 3,
-                         "Expected feed, GitHub asset and Lanzou requests for \(testCase.version), got \(paths)")
+            #if arch(arm64)
+            let arch = "arm64"
+            let fileID = "apple"
+            #else
+            let arch = "x86_64"
+            let fileID = "intel"
+            #endif
+            let version = testCase.version
+            let asset = "github.com/wonaren/copy-attach/releases/download/v\(version)/CopyAttach-\(version)-macos-\(arch).dmg"
+            precondition(paths[1] == asset && paths[2].hasSuffix("/v2/getFileList"))
+            if version == "0.111.1" {
+                precondition(paths.count == 5 && paths[4].contains("%2F\(fileID)&"))
+                print("PASS \(asset), Lanzou fileId=\(fileID)")
+            } else {
+                precondition(paths.count == 3)
+            }
             guard case .failed = downloader.phase else {
                 preconditionFailure("Package requests must fail before installation")
             }

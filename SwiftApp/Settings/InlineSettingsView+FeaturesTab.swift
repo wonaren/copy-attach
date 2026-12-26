@@ -23,7 +23,7 @@ extension InlineSettingsView {
                     : "内容仅复制到剪贴板，由你按 ⌘V 自行粘贴。",
                 isOn: $autoPasteAtCursor
             )
-            .onChange(of: autoPasteAtCursor) { _, newValue in
+            .onValueChange(of: autoPasteAtCursor) { _, newValue in
                 PasteDeliveryMode.persist(newValue ? .keystroke : .clipboardOnly)
             }
             sectionDivider().padding(.vertical, 7)
@@ -36,7 +36,7 @@ extension InlineSettingsView {
                     : "弹窗出现在鼠标所在屏幕的正中央。",
                 isOn: $popupAnchoredToCaret
             )
-            .onChange(of: popupAnchoredToCaret) { _, newValue in
+            .onValueChange(of: popupAnchoredToCaret) { _, newValue in
                 UserDefaults.standard.set(newValue, forKey: HistoryPopupWindow.caretAnchoredDefaultsKey)
             }
             sectionDivider().padding(.vertical, 7)
@@ -59,7 +59,7 @@ extension InlineSettingsView {
                 desc: "拖拽条目时弹窗保持打开，支持连续多次拖拽。",
                 isOn: $continuousDrag
             )
-            .onChange(of: continuousDrag) { _, newValue in
+            .onValueChange(of: continuousDrag) { _, newValue in
                 UserDefaults.standard.set(newValue, forKey: HistoryPopupWindow.continuousDragDefaultsKey)
             }
             sectionDivider().padding(.vertical, 7)
@@ -137,10 +137,10 @@ extension InlineSettingsView {
             }
         }
         .padding(.vertical, 4)
-        .onChange(of: clipCopySoundEnabled) { _, newValue in
+        .onValueChange(of: clipCopySoundEnabled) { _, newValue in
             if newValue { ClipSound.preload() }
         }
-        .onChange(of: clipPasteSoundEnabled) { _, newValue in
+        .onValueChange(of: clipPasteSoundEnabled) { _, newValue in
             if newValue { ClipSound.preload() }
         }
     }
@@ -158,7 +158,7 @@ extension InlineSettingsView {
             .labelsHidden()
             .controlSize(.small)
             .fixedSize()
-            .onChange(of: selection.wrappedValue) { _, newValue in
+            .onValueChange(of: selection.wrappedValue) { _, newValue in
                 ClipSound.play(named: newValue)
             }
             Button {

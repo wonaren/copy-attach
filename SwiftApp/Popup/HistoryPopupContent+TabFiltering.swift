@@ -13,9 +13,13 @@ extension HistoryPopupContent {
 
         pendingFilterMode = target
         filterSwitchGeneration &+= 1
-        let generation = filterSwitchGeneration
         scrollTarget = listTopAnchorID
+        if #available(macOS 14.0, *) { commitPendingFilter() }
+    }
 
+    func commitPendingFilter() {
+        guard let target = pendingFilterMode else { return }
+        let generation = filterSwitchGeneration
         DispatchQueue.main.async {
             guard self.filterSwitchGeneration == generation,
                   self.pendingFilterMode == target else { return }

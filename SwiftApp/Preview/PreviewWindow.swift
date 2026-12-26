@@ -1,10 +1,9 @@
 import AppKit
-import Observation
+import Combine
 import SwiftUI
 
-@Observable
-final class PreviewHoverState {
-    var isHovering = false
+final class PreviewHoverState: ObservableObject {
+    @Published var isHovering = false
 }
 
 enum PreviewShellGeometry {
@@ -282,6 +281,7 @@ class PreviewWindow: NSPanel {
 
     init(item: ClipboardItem,
          centerAt screenCenter: NSPoint,
+         initialPreview: DecodedImage? = nil,
          onPaste: ((Int) -> Void)? = nil,
          onClose: (() -> Void)? = nil,
          onPin: (() -> Void)? = nil,
@@ -298,6 +298,7 @@ class PreviewWindow: NSPanel {
         self.currentItem = item
         self.currentItemId = item.id
         self.centerAnchor = screenCenter
+        self.largePreview = initialPreview
 
         super.init(
             contentRect: Self.anchoredFrame(centeredAt: screenCenter, size: size, in: screenFrame),
@@ -307,7 +308,7 @@ class PreviewWindow: NSPanel {
         )
 
         configureWindow()
-        installContent(item: item, initialPreview: nil)
+        installContent(item: item, initialPreview: initialPreview)
     }
 
     init(miniItem item: ClipboardItem, frame: NSRect) {
@@ -366,18 +367,21 @@ class PreviewWindow: NSPanel {
     }
 
     private func makeMiniContent(state: MiniPreviewState) -> AnyView {
-        AnyView(PreviewContent(
-            miniState: state,
-            maxPixelOverride: Self.miniMaxPixel(scale: previewScreenScale),
-            onTapWhenUnzoomed: { [weak self] in self?.onExpand?() },
-            onImageLoaded: { [weak self] image in
-                guard let self, self.currentItemId == state.item.id else { return }
-                self.miniPreview = image
-            },
-            showsZoomHint: true,
-            hoverState: hoverState,
-            dismissState: dismissState
-        ).withAppTheme())
+        let maxPixel = Self.miniMaxPixel(scale: previewScreenScale)
+        return AnyView(MiniPreviewContent(state: state) { [weak self, hoverState, dismissState] item in
+            PreviewContent(
+                item: item,
+                maxPixelOverride: maxPixel,
+                onTapWhenUnzoomed: { [weak self] in self?.onExpand?() },
+                onImageLoaded: { [weak self] image in
+                    guard let self, self.currentItemId == item.id else { return }
+                    self.miniPreview = image
+                },
+                showsZoomHint: true,
+                hoverState: hoverState,
+                dismissState: dismissState
+            )
+        }.withAppTheme())
     }
 
     private func makeContent(item: ClipboardItem,
@@ -506,11 +510,15 @@ class PreviewWindow: NSPanel {
         let screenFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         let size = Self.contentSize(for: currentItem, screenFrame: screenFrame)
         let target = Self.anchoredFrame(centeredAt: point, size: size, in: screenFrame)
-        if case .image = item {
+        if case .image(_, let dbId, let w, let h, _, _, _, _, _) = item {
             let startHeight = frame.height
+            let budget = ImageDecode.previewBudget(width: w, height: h,
+                                                   screenSize: screenFrame.size,
+                                                   scale: previewScreenScale)
+            let seeded = ImageDecode.cachedPreviewImage(dbId: dbId, maxPixel: budget) ?? miniPreview
             if let hosting = hostingView {
                 hosting.rootView = makeContent(item: item,
-                                               initialPreview: miniPreview,
+                                               initialPreview: seeded,
                                                expandStartHeight: startHeight,
                                                expandEndHeight: size.height)
             }
@@ -531,14 +539,33 @@ class PreviewWindow: NSPanel {
         }
     }
 
-    func updateContent(item: ClipboardItem) {
+    func updateContent(item: ClipboardItem, initialPreview: DecodedImage? = nil) {
         guard presentation == .large else { return }
         guard currentItemId != item.id else { return }
         currentItemId = item.id
         currentItem = item
-        largePreview = nil
+        largePreview = initialPreview
 
-        hostingView?.rootView = makeContent(item: item, initialPreview: nil)
+        if case .image = item {
+            let targetScreen = NSScreen.screens.first(where: { NSPointInRect(centerAnchor, $0.frame) }) ?? NSScreen.main
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if let screenFrame = targetScreen?.visibleFrame, screenFrame.width > 0 {
+                let newSize = Self.contentSize(for: item, screenFrame: screenFrame)
+                let newFrame = Self.anchoredFrame(centeredAt: centerAnchor, size: newSize, in: screenFrame)
+                if abs(newFrame.width - frame.width) > 0.5 || abs(newFrame.height - frame.height) > 0.5
+                    || abs(newFrame.origin.x - frame.origin.x) > 0.5 || abs(newFrame.origin.y - frame.origin.y) > 0.5 {
+                    setFrame(newFrame, display: false)
+                }
+            }
+            hostingView?.rootView = makeContent(item: item, initialPreview: initialPreview)
+            contentView?.layoutSubtreeIfNeeded()
+            displayIfNeeded()
+            CATransaction.commit()
+            return
+        }
+
+        hostingView?.rootView = makeContent(item: item, initialPreview: initialPreview)
         resizeToFitContent(for: item)
     }
 
@@ -631,7 +658,7 @@ class PreviewWindow: NSPanel {
             let scale = min(miniMaxWidth / CGFloat(w), miniMaxHeight / CGFloat(h), 2)
             return NSSize(width: CGFloat(w) * scale,
                           height: CGFloat(h) * scale)
-        case .text(_, _, _, _, _, _, let preview, _):
+        case .text(_, _, _, _, _, _, let preview):
             return miniTextSize(preview)
         }
     }
@@ -668,7 +695,7 @@ class PreviewWindow: NSPanel {
         let maxH = screenFrame.height * 0.85
 
         switch item {
-        case .text(let entryId, _, _, _, _, _, let text, _):
+        case .text(let entryId, _, _, _, _, _, let text):
             let prepared = PreviewTextLayout.prepare(text)
             let pad: CGFloat = 26
             let maxErgonomicWidth: CGFloat = (prepared.kind == .prose) ? 680 : 880

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct OnboardingStageView: View {
-    let guide: OnboardingGuide
+    @ObservedObject var guide: OnboardingGuide
 
     var body: some View {
         ZStack {
@@ -19,7 +19,7 @@ struct OnboardingStageView: View {
 }
 
 struct OnboardingWelcomeView: View {
-    let guide: OnboardingGuide
+    @ObservedObject var guide: OnboardingGuide
 
     @Environment(\.appTheme) var theme
 

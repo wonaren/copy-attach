@@ -30,8 +30,8 @@ struct SpotlightFramePreferenceKey: PreferenceKey {
 
 extension View {
     @ViewBuilder
-    func reportSpotlightFrame(_ target: SpotlightTarget, hasSelectedRow: Bool = false) -> some View {
-        if OnboardingGuide.shared.isActive {
+    func reportSpotlightFrame(_ target: SpotlightTarget, active: Bool, hasSelectedRow: Bool = false) -> some View {
+        if active {
             background {
                 GeometryReader { geo in
                     Color.clear.preference(

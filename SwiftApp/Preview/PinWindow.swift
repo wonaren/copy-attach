@@ -10,8 +10,13 @@ final class PinWindow: NSPanel {
     private final class FrameSpringTarget: NSObject {
         weak var owner: PinWindow?
 
+        @available(macOS 14.0, *)
         @objc func step(_ link: CADisplayLink) {
-            owner?.stepSpring(link)
+            owner?.advanceSpring(fallbackDt: link.targetTimestamp - link.timestamp)
+        }
+
+        @objc func tick(_ timer: Timer) {
+            owner?.advanceSpring(fallbackDt: timer.timeInterval)
         }
     }
 
@@ -167,7 +172,9 @@ final class PinWindow: NSPanel {
     private var undockRampOffset: CGFloat = 0
     private var pinchSession: PinchSession?
     private let springDriver = FrameSpringTarget()
-    private var springLink: CADisplayLink?
+    private var springLink: AnyObject?
+    private var springTimer: Timer?
+    private var springRunning: Bool { springLink != nil || springTimer != nil }
     private var springCurrent: NSRect?
     private var springTarget: NSRect?
     private var springLastTime: CFTimeInterval = 0
@@ -382,7 +389,7 @@ final class PinWindow: NSPanel {
 
     func drag(to point: NSPoint) {
         dragSpringTarget = nil
-        if springLink != nil { stopSpring() }
+        if springRunning { stopSpring() }
         if isLeavingDock, let dock, !dock.members.isEmpty {
             let visible = dock.screen.visibleFrame
             let inwardPull: CGFloat
@@ -669,28 +676,35 @@ final class PinWindow: NSPanel {
             completion?()
             return
         }
-        if springLink == nil, target == frame {
+        if !springRunning, target == frame {
             completion?()
             return
         }
-        if springLink != nil, springTarget == target {
+        if springRunning, springTarget == target {
             springCompletion = completion
             return
         }
         springTarget = target
         springOmega = 7.0 / max(duration, 0.05)
         springCompletion = completion
-        if springLink == nil {
+        if !springRunning {
             springCurrent = frame
             springLastTime = CACurrentMediaTime()
             springPreviousSize = frame.size
-            let link = pinView.displayLink(target: springDriver, selector: #selector(FrameSpringTarget.step(_:)))
-            link.add(to: .main, forMode: .common)
-            springLink = link
+            if #available(macOS 14.0, *) {
+                let link = pinView.displayLink(target: springDriver, selector: #selector(FrameSpringTarget.step(_:)))
+                link.add(to: .main, forMode: .common)
+                springLink = link
+            } else {
+                let timer = Timer(timeInterval: 1.0 / 60.0, target: springDriver,
+                                  selector: #selector(FrameSpringTarget.tick(_:)), userInfo: nil, repeats: true)
+                RunLoop.main.add(timer, forMode: .common)
+                springTimer = timer
+            }
         }
     }
 
-    private func stepSpring(_ link: CADisplayLink) {
+    private func advanceSpring(fallbackDt: TimeInterval) {
         guard let target = springTarget else {
             stopSpring()
             return
@@ -698,7 +712,6 @@ final class PinWindow: NSPanel {
         let now = CACurrentMediaTime()
         let rawDt = now - springLastTime
         springLastTime = now
-        let fallbackDt = link.targetTimestamp - link.timestamp
         let dt = min(max(CGFloat(rawDt > 0 ? rawDt : fallbackDt), 1.0 / 240.0), 1.0 / 20.0)
         let omega = springOmega
         let decay = exp(-omega * dt)
@@ -745,7 +758,11 @@ final class PinWindow: NSPanel {
     }
 
     private func stopSpring() {
-        springLink?.invalidate()
+        if #available(macOS 14.0, *) {
+            (springLink as? CADisplayLink)?.invalidate()
+        }
+        springTimer?.invalidate()
+        springTimer = nil
         springLink = nil
         springCurrent = nil
         springTarget = nil

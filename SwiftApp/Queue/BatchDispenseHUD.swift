@@ -105,8 +105,8 @@ final class BatchDispenseHUDWindow: NSPanel {
 }
 
 struct BatchDispenseHUDView: View {
-    private var runner: BatchDispenseRunner { .shared }
-    private var notice: BatchHUDNotice { .shared }
+    @ObservedObject private var runner = BatchDispenseRunner.shared
+    @ObservedObject private var notice = BatchHUDNotice.shared
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
 

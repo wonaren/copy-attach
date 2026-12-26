@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 struct OnboardingGuideView: View {
-    let guide: OnboardingGuide
+    @ObservedObject var guide: OnboardingGuide
+    @ObservedObject private var hotkeyManager = HotkeyManager.shared
 
     @Environment(\.appTheme) var theme
 
@@ -153,7 +154,7 @@ struct OnboardingGuideView: View {
     }
 
     private func keyHint(for step: OnboardingStep) -> String? {
-        if step == .openPopup { return HotkeyManager.shared.config.displayString }
+        if step == .openPopup { return hotkeyManager.config.displayString }
         if step == .pasteQueue {
             if guide.queueStartDone { return "⌘V" }
             if guide.queueEnqueueDone { return "⏎" }

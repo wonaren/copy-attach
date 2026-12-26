@@ -125,7 +125,7 @@ struct FilterTabStrip: View {
             }
             Spacer(minLength: 0)
         }
-        .coordinateSpace(.named(Self.space))
+        .coordinateSpace(name: Self.space)
         .onPreferenceChange(FilterTabFramePreferenceKey.self) { next in
             guard next != frames else { return }
             frames = next

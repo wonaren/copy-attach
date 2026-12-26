@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import Observation
+import Combine
 
 enum OnboardingStep: Int, CaseIterable, Identifiable {
     case copyContent
@@ -92,21 +92,20 @@ enum OnboardingEvent {
 }
 
 @MainActor
-@Observable
-final class OnboardingGuide {
+final class OnboardingGuide: ObservableObject {
     static let shared = OnboardingGuide()
 
     private static let completedKey = "OnboardingCompleted"
     private static let progressKey = "OnboardingProgress"
 
-    private(set) var isActive = false
-    private(set) var phase: OnboardingPhase?
-    private(set) var completedSteps: Set<OnboardingStep> = []
-    private(set) var deleteActionDone = false
-    private(set) var undoActionDone = false
-    private(set) var queueEnqueueDone = false
-    private(set) var queueStartDone = false
-    private(set) var queuePasteDone = false
+    @Published private(set) var isActive = false
+    @Published private(set) var phase: OnboardingPhase?
+    @Published private(set) var completedSteps: Set<OnboardingStep> = []
+    @Published private(set) var deleteActionDone = false
+    @Published private(set) var undoActionDone = false
+    @Published private(set) var queueEnqueueDone = false
+    @Published private(set) var queueStartDone = false
+    @Published private(set) var queuePasteDone = false
 
     private var panel: OnboardingGuidePanel?
     private var spotlight: SpotlightOverlayWindow?

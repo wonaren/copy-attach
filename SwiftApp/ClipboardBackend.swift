@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import Observation
+import Combine
 import os
 
 private let thumbnailDecodeSlots = DispatchSemaphore(value: 4)
@@ -54,17 +54,16 @@ struct RowThumbnailBox: Sendable, Equatable {
 }
 
 @MainActor
-@Observable
-class ClipboardBackend {
+class ClipboardBackend: ObservableObject {
     static let shared = ClipboardBackend()
 
     nonisolated static let maxCustomLabelScalars = 200
 
     var count: Int = 0
-    var items: [ClipboardItem] = []
-    var permissionGranted: Bool = false
+    @Published var items: [ClipboardItem] = []
+    @Published var permissionGranted: Bool = false
 
-    private(set) var itemsGeneration: Int = 0
+    @Published private(set) var itemsGeneration: Int = 0
 
     private struct WaiterState {
         var generation = 0
@@ -89,8 +88,8 @@ class ClipboardBackend {
         c.totalCostLimit = 8 * 1024 * 1024
         return c
     }()
-    var favoriteIds: Set<Int> = []
-    var slotByEntryId: [Int: Int] = [:]
+    @Published var favoriteIds: Set<Int> = []
+    @Published var slotByEntryId: [Int: Int] = [:]
     private var pendingQuickSlots: [Int] = []
     private var quickSlotDrainScheduled = false
 
@@ -843,13 +842,11 @@ class ClipboardBackend {
                 clipboard_free_string(cStr)
                 return s
             }()
-            let display = ClipboardItem.formatDisplayPreview(preview)
             return .text(
                 entryId: id, timestamp: timestamp,
                 customLabel: customLabel,
                 label: label, sourceName: sourceName,
-                sourceBundleId: sourceBundleId, preview: preview,
-                displayPreview: display
+                sourceBundleId: sourceBundleId, preview: preview
             )
         case 1:
             let dbId = Int(clipboard_snapshot_get_image_db_id(snap, i))

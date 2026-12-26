@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct StressTestPanel: View {
-    @State private var vm = StressTestViewModel()
+    @StateObject private var vm = StressTestViewModel()
 
     var body: some View {
         ScrollView {
@@ -171,7 +171,7 @@ struct StressTestPanel: View {
                 .frame(height: 140)
                 .background(Color(NSColor.textBackgroundColor))
                 .cornerRadius(4)
-                .onChange(of: vm.logLines.count) {
+                .onValueChange(of: vm.logLines.count) { _, _ in
                     withAnimation(ReduceMotion.animation(.easeOut(duration: 0.2))) { proxy.scrollTo("log_bottom", anchor: .bottom) }
                 }
             }

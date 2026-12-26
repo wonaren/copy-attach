@@ -84,6 +84,52 @@ enum ImageDecode {
     }
 
     @MainActor
+    static func cachedPreviewImage(dbId: Int, maxPixel: Int) -> DecodedImage? {
+        guard dbId != 0, previewSession != nil else { return nil }
+        return previewCache.object(forKey: "\(dbId):\(maxPixel)" as NSString)
+    }
+
+    @MainActor
+    static func predecodeImage(dbId: Int,
+                               sourceWidth: Int,
+                               sourceHeight: Int,
+                               maxPixel: Int,
+                               maxWaitNs: UInt64 = 120_000_000) async -> DecodedImage? {
+        guard dbId != 0, previewSession != nil, !Task.isCancelled else { return nil }
+        if let cached = cachedPreviewImage(dbId: dbId, maxPixel: maxPixel) {
+            return cached
+        }
+        let decodeTask = Task { @MainActor in
+            await previewImageAsync(dbId: dbId,
+                                    sourceWidth: sourceWidth,
+                                    sourceHeight: sourceHeight,
+                                    maxPixel: maxPixel)
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                var resumed = false
+                let finish: @MainActor (DecodedImage?) -> Void = { result in
+                    guard !resumed else { return }
+                    resumed = true
+                    continuation.resume(returning: result)
+                }
+                let timerTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: maxWaitNs)
+                    decodeTask.cancel()
+                    finish(nil)
+                }
+                Task { @MainActor in
+                    let result = await decodeTask.value
+                    timerTask.cancel()
+                    finish(result)
+                }
+            }
+        } onCancel: {
+            decodeTask.cancel()
+        }
+    }
+
+    @MainActor
     static func previewImageAsync(dbId: Int,
                                   sourceWidth: Int,
                                   sourceHeight: Int,

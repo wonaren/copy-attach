@@ -59,22 +59,21 @@ enum ReduceMotion {
     }
 }
 
+enum MotionSymbol {
+    case bounce(Bool)
+    case pulse(isActive: Bool = true)
+}
+
 extension View {
     @ViewBuilder
-    func reduceMotionSymbol<E: DiscreteSymbolEffect & SymbolEffect, T: Equatable>(_ effect: E, value: T) -> some View {
-        if ReduceMotion.isOn {
-            self
+    func reduceMotionSymbol(_ effect: MotionSymbol) -> some View {
+        if #available(macOS 14.0, *), !ReduceMotion.isOn {
+            switch effect {
+            case .bounce(let value): symbolEffect(.bounce, value: value)
+            case .pulse(let active): symbolEffect(.pulse, isActive: active)
+            }
         } else {
-            symbolEffect(effect, value: value)
-        }
-    }
-
-    @ViewBuilder
-    func reduceMotionSymbol<E: IndefiniteSymbolEffect & SymbolEffect>(_ effect: E, isActive: Bool = true) -> some View {
-        if ReduceMotion.isOn {
             self
-        } else {
-            symbolEffect(effect, isActive: isActive)
         }
     }
 }
@@ -178,7 +177,7 @@ struct ShimmerPlaceholderCard: View {
                 Image(systemName: iconName)
                     .font(.system(size: 15))
                     .foregroundColor(theme.popupSecondaryText)
-                    .reduceMotionSymbol(.pulse)
+                    .reduceMotionSymbol(.pulse())
 
                 Text(title)
                     .font(.system(size: 11, weight: .medium))

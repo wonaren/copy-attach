@@ -381,13 +381,13 @@ extension InlineSettingsView {
                 desc: "过滤标记为敏感或临时（Concealed/Transient）的剪贴板内容，如 1Password 等遵循 nspasteboard.org 约定、或带有自身标记的密码管理器。",
                 isOn: $ignoreSensitive
             )
-            .onChange(of: ignoreSensitive) { _, _ in persistIgnoreRules() }
+            .onValueChange(of: ignoreSensitive) { _, _ in persistIgnoreRules() }
             sectionDivider().padding(.vertical, 4)
             settingToggleRow(icon: "textformat", iconColor: .accentColor, title: "忽略文本", desc: "不记录任何纯文本剪贴板内容。", isOn: $ignoreTextClipboardType)
-                .onChange(of: ignoreTextClipboardType) { _, _ in persistIgnoreRules() }
+                .onValueChange(of: ignoreTextClipboardType) { _, _ in persistIgnoreRules() }
             sectionDivider().padding(.vertical, 4)
             settingToggleRow(icon: "photo", iconColor: Color(nsColor: .systemGreen), title: "忽略图片", desc: "不读取、编码或存储图片剪贴板内容。", isOn: $ignoreImageClipboardType)
-                .onChange(of: ignoreImageClipboardType) { _, _ in persistIgnoreRules() }
+                .onValueChange(of: ignoreImageClipboardType) { _, _ in persistIgnoreRules() }
             sectionDivider().padding(.vertical, 4)
 
             HStack {
@@ -400,7 +400,7 @@ extension InlineSettingsView {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .onChange(of: ignoreShortText) { _, _ in persistIgnoreRules() }
+                .onValueChange(of: ignoreShortText) { _, _ in persistIgnoreRules() }
                 Spacer()
                 HStack(spacing: 4) {
                     Text("阈值:")
@@ -417,7 +417,7 @@ extension InlineSettingsView {
                     .font(.system(size: 11))
                 }
                 .opacity(ignoreShortText ? 1 : 0.5)
-                .onChange(of: shortTextThreshold) { _, _ in persistIgnoreRules() }
+                .onValueChange(of: shortTextThreshold) { _, _ in persistIgnoreRules() }
             }
         }
     }

@@ -1,6 +1,21 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdatomic.h>
+
+_Static_assert(ATOMIC_CHAR_LOCK_FREE == 2, "Perf requires lock-free byte atomics");
+static inline _Atomic(uint8_t) *ca_perf_flag_storage(void) {
+    static _Atomic(uint8_t) flag = 0;
+    return &flag;
+}
+
+static inline uint8_t ca_perf_flag_load(void) {
+    return atomic_load_explicit(ca_perf_flag_storage(), memory_order_relaxed);
+}
+
+static inline void ca_perf_flag_store(uint8_t value) {
+    atomic_store_explicit(ca_perf_flag_storage(), value, memory_order_relaxed);
+}
 
 uint64_t clipboard_wait_for_history_change(uint64_t since, uint64_t timeout_ms);
 int32_t clipboard_history_counters(uint64_t* out_revision, uint64_t* out_image_encoding);

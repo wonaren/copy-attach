@@ -4,8 +4,8 @@ import ServiceManagement
 import UniformTypeIdentifiers
 
 struct InlineSettingsView: View {
-    @State var backend = ClipboardBackend.shared
-    @State var hotkeyManager = HotkeyManager.shared
+    @ObservedObject var backend = ClipboardBackend.shared
+    @ObservedObject var hotkeyManager = HotkeyManager.shared
     @State private var selectedTab: Int
     @State var launchAtLogin = UserDefaults.standard.bool(forKey: "LaunchAtLogin")
     @State var runInBackground = UserDefaults.standard.object(forKey: "RunInBackground") as? Bool ?? true
@@ -51,8 +51,8 @@ struct InlineSettingsView: View {
     @State var updateState: UpdateCheckState = .idle
     @State var isCheckingUpdate = false
     @State var updateAlert: UpdateCheckState? = nil
-    @StateObject var updater = UpdateDownloader.shared
-    var updateBadge: UpdateBadge { UpdateBadge.shared }
+    @ObservedObject var updater = UpdateDownloader.shared
+    @ObservedObject var updateBadge = UpdateBadge.shared
     @Environment(\.appTheme) var theme
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.accessibilityReduceTransparency) var reduceTransparency

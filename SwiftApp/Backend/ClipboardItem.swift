@@ -1,19 +1,19 @@
 import Foundation
 
 enum ClipboardItem: Identifiable, Equatable {
-    case text(entryId: Int, timestamp: UInt64, customLabel: String, label: String, sourceName: String, sourceBundleId: String, preview: String, displayPreview: String)
+    case text(entryId: Int, timestamp: UInt64, customLabel: String, label: String, sourceName: String, sourceBundleId: String, preview: String)
     case image(entryId: Int, dbId: Int, width: Int, height: Int, timestamp: UInt64, customLabel: String, label: String, sourceName: String, sourceBundleId: String)
 
     var id: Int {
         switch self {
-        case .text(let entryId, _, _, _, _, _, _, _): return entryId
+        case .text(let entryId, _, _, _, _, _, _): return entryId
         case .image(let entryId, _, _, _, _, _, _, _, _): return entryId
         }
     }
 
     var customLabel: String {
         switch self {
-        case .text(_, _, let customLabel, _, _, _, _, _): return customLabel
+        case .text(_, _, let customLabel, _, _, _, _): return customLabel
         case .image(_, _, _, _, _, let customLabel, _, _, _): return customLabel
         }
     }
@@ -30,44 +30,41 @@ enum ClipboardItem: Identifiable, Equatable {
 
     var label: String {
         switch self {
-        case .text(_, _, _, let label, _, _, _, _): return label
+        case .text(_, _, _, let label, _, _, _): return label
         case .image(_, _, _, _, _, _, let label, _, _): return label
         }
     }
 
     var timestamp: UInt64 {
         switch self {
-        case .text(_, let ts, _, _, _, _, _, _): return ts
+        case .text(_, let ts, _, _, _, _, _): return ts
         case .image(_, _, _, _, let ts, _, _, _, _): return ts
         }
     }
 
     var sourceName: String {
         switch self {
-        case .text(_, _, _, _, let sn, _, _, _): return sn
+        case .text(_, _, _, _, let sn, _, _): return sn
         case .image(_, _, _, _, _, _, _, let sn, _): return sn
         }
     }
 
     var sourceBundleId: String {
         switch self {
-        case .text(_, _, _, _, _, let sbid, _, _): return sbid
+        case .text(_, _, _, _, _, let sbid, _): return sbid
         case .image(_, _, _, _, _, _, _, _, let sbid): return sbid
         }
     }
 
     var preview: String {
         switch self {
-        case .text(_, _, _, _, _, _, let preview, _): return preview
+        case .text(_, _, _, _, _, _, let preview): return preview
         case .image: return ""
         }
     }
 
     var displayPreview: String {
-        switch self {
-        case .text(_, _, _, _, _, _, _, let display): return display
-        case .image: return ""
-        }
+        Self.formatDisplayPreview(preview)
     }
 
     static func formatDisplayPreview(_ preview: String) -> String {
@@ -97,7 +94,7 @@ enum ClipboardItem: Identifiable, Equatable {
     }
 
     var fullText: String? {
-        guard case .text(let entryId, _, _, _, _, _, _, _) = self else { return nil }
+        guard case .text(let entryId, _, _, _, _, _, _) = self else { return nil }
         return ClipboardBackend.getTextByEntryId(entryId)
     }
 
@@ -108,12 +105,12 @@ enum ClipboardItem: Identifiable, Equatable {
 
     func withUpdatedCustomLabel(_ newCustomLabel: String) -> ClipboardItem {
         switch self {
-        case .text(let entryId, let timestamp, _, let label, let sourceName, let sourceBundleId, let preview, let displayPreview):
+        case .text(let entryId, let timestamp, _, let label, let sourceName, let sourceBundleId, let preview):
             return .text(
                 entryId: entryId, timestamp: timestamp,
                 customLabel: newCustomLabel, label: label,
                 sourceName: sourceName, sourceBundleId: sourceBundleId,
-                preview: preview, displayPreview: displayPreview
+                preview: preview
             )
         case .image(let entryId, let dbId, let width, let height, let timestamp, _, let label, let sourceName, let sourceBundleId):
             return .image(

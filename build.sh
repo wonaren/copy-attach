@@ -9,6 +9,13 @@ export PATH="$HOME/.cargo/bin:$PATH"
 APP_NAME="CopyAttach"
 SWIFT_SRC="SwiftApp"
 APP_OUTPUT="${APP_NAME}.app"
+MIN_MACOS="13.3"
+ARCH="${ARCH:-$(uname -m)}"
+case "$ARCH" in
+    arm64|aarch64) ARCH=arm64; RUST_TARGET=aarch64-apple-darwin ;;
+    x86_64|amd64) ARCH=x86_64; RUST_TARGET=x86_64-apple-darwin ;;
+    *) echo "error: unsupported architecture: $ARCH" >&2; exit 1 ;;
+esac
 
 SIGN_LIST=$(security find-identity -v -p codesigning)
 SIGN_IDENTITY=$(printf '%s\n' "$SIGN_LIST" \
@@ -48,7 +55,7 @@ if [ "${STRESS}" = "1" ]; then
     echo "==> Including stress-test feature…"
     CARGO_FEATURES="--features stress-test"
 fi
-cargo build --release ${CARGO_FEATURES}
+MACOSX_DEPLOYMENT_TARGET="${MIN_MACOS}" cargo build --release --target "${RUST_TARGET}" ${CARGO_FEATURES}
 
 echo "==> Building Swift frontend app…"
 
@@ -75,7 +82,7 @@ fi
 cp "assets/about/github.svg" "assets/about/menubar-stack.svg" "assets/icon.svg" "assets/icon_inner.svg" "$APP_BUNDLE/Contents/Resources/"
 
 # Copy the Rust dylib into Frameworks and set its install name
-cp "target/release/libcopy_attach.dylib" "$APP_BUNDLE/Contents/Frameworks/"
+cp "target/${RUST_TARGET}/release/libcopy_attach.dylib" "$APP_BUNDLE/Contents/Frameworks/"
 install_name_tool -id "@rpath/libcopy_attach.dylib" "$APP_BUNDLE/Contents/Frameworks/libcopy_attach.dylib"
 
 # Find the Swift compiler and SDK
@@ -103,7 +110,7 @@ $SWIFTC $SDK \
     -disable-sandbox \
     -module-cache-path /tmp/copyattach_module_cache \
     -Xcc -fmodules-cache-path=/tmp/copyattach_clang_cache \
-    -target arm64-apple-macosx15.0 \
+    -target "${ARCH}-apple-macosx${MIN_MACOS}" \
     -swift-version 6 \
     -O \
     -whole-module-optimization \
@@ -125,6 +132,8 @@ TARGET_PLIST="$APP_BUNDLE/Contents/Info.plist"
 cp "${SWIFT_SRC}/Info.plist" "${TARGET_PLIST}"
 # Critical plist writes must fail the build; only deleting an optional old key is allowed to be idempotent.
 /usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString ${CARGO_VERSION}" "${TARGET_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion ${MIN_MACOS}" "${TARGET_PLIST}" 2>/dev/null ||
+    /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string ${MIN_MACOS}" "${TARGET_PLIST}"
 
 # Copy bridging header for reference
 cp "${SWIFT_SRC}/CopyAttach-Bridging-Header.h" "$APP_BUNDLE/Contents/Resources/"
@@ -139,6 +148,31 @@ install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP_BUNDLE/Conte
     }
 }
 
+check_macho() {
+    local file actual minos
+    for file in "$APP_BUNDLE/Contents/MacOS/CopyAttach" "$APP_BUNDLE/Contents/Frameworks/libcopy_attach.dylib"; do
+        actual=$(lipo -archs "$file")
+        minos=$(otool -l "$file" | awk '$1 == "minos" {print $2}')
+        echo "  ${file##*/}: arch=$actual minos=$minos"
+        if [ "$actual" != "$ARCH" ] || ! awk -v got="$minos" -v want="$MIN_MACOS" -v name="${file##*/}" '
+            BEGIN {
+                if (got !~ /^[0-9]+[.][0-9]+([.][0-9]+)?$/) exit 1
+                split(got, a, /[.]/); split(want, b, /[.]/)
+                if (name == "CopyAttach") {
+                    for (i = 1; i <= 3; i++)
+                        if (a[i]+0 != b[i]+0) exit 1
+                    exit 0
+                }
+                for (i = 1; i <= 3; i++)
+                    if (a[i]+0 != b[i]+0) exit (a[i]+0 > b[i]+0)
+            }'; then
+            echo "error: expected $ARCH for macOS $MIN_MACOS: $file" >&2
+            exit 1
+        fi
+    done
+}
+
+check_macho
 echo "==> Signing app bundle…"
 if [ -n "$SIGN_IDENTITY" ]; then
     echo "  Using signing identity: $SIGN_IDENTITY"
@@ -147,6 +181,7 @@ else
 fi
 codesign --force --deep --sign "${SIGN_IDENTITY:--}" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
+check_macho
 codesign -dv --verbose=4 "$APP_BUNDLE" 2>&1 | grep -E '^(Authority|Signature)=' | sed 's/^/  /' || true
 
 cat > "$BUILD_DIR/Publish.swift" <<'EOF'

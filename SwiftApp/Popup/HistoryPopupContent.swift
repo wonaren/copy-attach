@@ -96,7 +96,9 @@ struct HistoryPopupContent: View {
 
     let onClose: () -> Void
 
-    var backend: ClipboardBackend { ClipboardBackend.shared }
+    @ObservedObject var backend = ClipboardBackend.shared
+    @ObservedObject var queueManager = PasteQueueManager.shared
+    @ObservedObject var onboarding = OnboardingGuide.shared
     @State var selectedIndex: Int = ClipboardBackend.shared.items.isEmpty ? 0 : 1
     @AppStorage(HistoryPopupContent.singleClickUsesItemKey) private var singleClickUsesItem = false
     @AppStorage(HistoryPopupContent.textSidePreviewEnabledKey) var textSidePreviewEnabled = false
@@ -106,6 +108,7 @@ struct HistoryPopupContent: View {
     @AppStorage(HistoryPopupContent.menuBarHintDismissedKey) private var menuBarHintDismissed = false
     @State private var mouseSelectedItemId: Int?
     @State var showPreview: Bool = false
+    @State var previewOpenTask: Task<Void, Never>?
     @State var hoverPreviewEntryId: Int?
     @State var hoverPreviewItem: ClipboardItem?
     @State var hoverPreviewSource: HoverPreviewSource?
@@ -135,6 +138,7 @@ struct HistoryPopupContent: View {
     @State var effectiveSearchText: String = ""
     @State private var searchTask: Task<Void, Never>?
     @State var scrollTarget: Int?
+    @State private var scrollUp = false
     let listTopAnchorID = 0
 
     @State var filterMode: FilterMode = FilterTabOrder.initialSelection
@@ -157,7 +161,7 @@ struct HistoryPopupContent: View {
     @State private var toastDismissTask: Task<Void, Never>? = nil
 
     @ObservedObject var updater = UpdateDownloader.shared
-    var updateBadge: UpdateBadge { UpdateBadge.shared }
+    @ObservedObject var updateBadge = UpdateBadge.shared
 
     func showToast(_ message: String, icon: String = "checkmark.circle.fill") {
         toastDismissTask?.cancel()
@@ -367,7 +371,7 @@ struct HistoryPopupContent: View {
                    HistoryPopupContent.popupBackgroundOpacityRange.upperBound)
     }
 
-    var body: some View {
+    private var popupContent: some View {
         ZStack {
             theme.popupBackground
                 .opacity(effectiveBackgroundOpacity)
@@ -405,13 +409,18 @@ struct HistoryPopupContent: View {
         .frame(width: popupWidth, height: popupHeight)
         .animation(ReduceMotion.animation(.easeOut(duration: 0.18)), value: backend.items.isEmpty)
         .onPreferenceChange(SpotlightFramePreferenceKey.self) { geometry in
-            OnboardingGuide.shared.updateSpotlightGeometry(geometry)
+            onboarding.updateSpotlightGeometry(geometry)
         }
-        .focusable()
-        .focusEffectDisabled()
-        .focused($isContainerFocused)
-        .onKeyPress(.upArrow) {
-            guard !isDismissing, editingItemId == nil else { return .ignored }
+    }
+
+    private func handlePopupKey(_ key: PopupKey) -> Bool {
+        if case .escape = key {
+            if !isDismissing { handleEscape() }
+            return true
+        }
+        guard !isDismissing, editingItemId == nil else { return false }
+        switch key {
+        case .up:
             Perf.instant("swift", "nav.input", data: "up")
             if selectedIndex > 0 {
                 let nextIndex = selectedIndex - 1
@@ -422,55 +431,74 @@ struct HistoryPopupContent: View {
                     scheduleKeyboardPreview(forItemAt: nextIndex - 1)
                 }
             }
-            return .handled
-        }
-        .onKeyPress(.downArrow) {
-            guard !isDismissing, editingItemId == nil else { return .ignored }
+        case .down:
             Perf.instant("swift", "nav.input", data: "down")
             if selectedIndex < maxIndex {
                 let nextIndex = selectedIndex + 1
                 selectedIndex = nextIndex
                 scheduleKeyboardPreview(forItemAt: nextIndex - 1)
             }
-            return .handled
-        }
-        .onKeyPress(keys: [.return], phases: .down) { press in
-            guard !isDismissing, editingItemId == nil else { return .ignored }
-            if PasteQueueManager.shared.hasItems {
+        case .enter(let shift):
+            if queueManager.hasItems {
                 startPasteQueue()
-                return .handled
+            } else if selectedIndex > 0 {
+                selectItem(at: selectedIndex - 1, asPath: shift)
+            } else {
+                return false
             }
-            if selectedIndex > 0 {
-                selectItem(at: selectedIndex - 1, asPath: press.modifiers.contains(.shift))
-                return .handled
-            }
-            return .ignored
-        }
-        .onKeyPress(.escape) {
-            guard !isDismissing else { return .handled }
-            handleEscape()
-            return .handled
-        }
-        .onKeyPress(.space) {
-            guard !isDismissing, editingItemId == nil else { return .ignored }
-            guard !isRightCommandPressed else { return .handled }
-            if selectedIndex == 0 { return .ignored }
+        case .space:
+            guard !isRightCommandPressed else { return true }
+            guard selectedIndex > 0 else { return false }
             togglePreview()
-            return .handled
+        case .left, .right:
+            guard selectedIndex > 0 || (isSearchFocused && searchText.isEmpty) else { return false }
+            switchFilterTab(direction: key == .left ? "left" : "right")
+        case .escape:
+            break
         }
-        .onKeyPress(.leftArrow) {
-            guard !isDismissing, editingItemId == nil else { return .ignored }
-            guard selectedIndex > 0 else { return .ignored }
-            switchFilterTab(direction: "left")
-            return .handled
+        return true
+    }
+
+    @ViewBuilder
+    private var keyboardContent: some View {
+        if #available(macOS 14.0, *) {
+            popupContent
+                .focusable()
+                .focusEffectDisabled()
+                .focused($isContainerFocused)
+                .onKeyPress(.upArrow) { handlePopupKey(.up) ? .handled : .ignored }
+                .onKeyPress(.downArrow) { handlePopupKey(.down) ? .handled : .ignored }
+                .onKeyPress(keys: [.return], phases: .down) { press in
+                    handlePopupKey(.enter(shift: press.modifiers.contains(.shift))) ? .handled : .ignored
+                }
+                .onKeyPress(.escape) { handlePopupKey(.escape) ? .handled : .ignored }
+                .onKeyPress(.space) { handlePopupKey(.space) ? .handled : .ignored }
+                .onKeyPress(.leftArrow) { handlePopupKey(.left) ? .handled : .ignored }
+                .onKeyPress(.rightArrow) { handlePopupKey(.right) ? .handled : .ignored }
+        } else {
+            ScrollViewReader { proxy in
+                popupContent
+                    .onAppear {
+                        (popupWindow?.focusTargetView as? PopupHostingView)?.onVenturaKey = handlePopupKey
+                    }
+                    .onDisappear {
+                        (popupWindow?.focusTargetView as? PopupHostingView)?.onVenturaKey = nil
+                    }
+                    .onValueChange(of: scrollTarget) { _, target in
+                        guard let target else { return }
+                        let top = target == listTopAnchorID || scrollUp
+                        proxy.scrollTo(target, anchor: top ? .top : .bottom)
+                        scrollTarget = nil
+                        scrollUp = false
+                        if target == listTopAnchorID { commitPendingFilter() }
+                    }
+            }
         }
-        .onKeyPress(.rightArrow) {
-            guard !isDismissing, editingItemId == nil else { return .ignored }
-            guard selectedIndex > 0 else { return .ignored }
-            switchFilterTab(direction: "right")
-            return .handled
-        }
-        .onChange(of: updater.phase) { _, phase in
+    }
+
+    var body: some View {
+        keyboardContent
+        .onValueChange(of: updater.phase) { _, phase in
             if case .failed(let message) = phase {
                 showToast("更新失败：\(message)", icon: "exclamationmark.triangle.fill")
             }
@@ -481,9 +509,9 @@ struct HistoryPopupContent: View {
             selectedIndex = backend.items.isEmpty ? 0 : 1
             mouseSelectedItemId = nil
             updateBadge.refreshIfStale()
-            let preserveForRetry = PasteQueueManager.shared.consumePendingBatchRetryOnOpen()
-            if PasteQueueManager.shared.hasItems && !preserveForRetry {
-                PasteQueueManager.shared.clear()
+            let preserveForRetry = queueManager.consumePendingBatchRetryOnOpen()
+            if queueManager.hasItems && !preserveForRetry {
+                queueManager.clear()
             }
             searchText = ""
             effectiveSearchText = ""
@@ -495,6 +523,8 @@ struct HistoryPopupContent: View {
             pendingFilterMode = nil
             filterSwitchGeneration &+= 1
             showPreview = false
+            previewOpenTask?.cancel()
+            previewOpenTask = nil
             hoverPreviewSource = nil
             keyboardPreviewTargetId = nil
             selectedRowAnchor = nil
@@ -609,16 +639,16 @@ struct HistoryPopupContent: View {
             }
             refreshQuickSlotDial()
         }
-        .onChange(of: backend.slotByEntryId) { _, _ in
+        .onValueChange(of: backend.slotByEntryId) { _, _ in
             refreshQuickSlotDial()
             guard let anchor = pendingQuickSlotAnchor else { return }
             pendingQuickSlotAnchor = nil
             restoreSelection(anchor)
         }
-        .onChange(of: showPreview) { _, _ in
+        .onValueChange(of: showPreview) { _, _ in
             refreshQuickSlotDial()
         }
-        .onChange(of: editingItemId) { _, _ in
+        .onValueChange(of: editingItemId) { _, _ in
             refreshQuickSlotDial()
         }
         .onReceive(NotificationCenter.default.publisher(for: rightCommandNumberNotification)) { note in
@@ -657,10 +687,10 @@ struct HistoryPopupContent: View {
             let item = displayItems[itemIndex]
             closeHoverPreview()
             withAnimation(AppleMotion.snappy) {
-                PasteQueueManager.shared.toggle(item)
+                queueManager.toggle(item)
             }
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-            OnboardingGuide.shared.record(.queueToggled)
+            onboarding.record(.queueToggled)
         }
         .onReceive(NotificationCenter.default.publisher(for: focusSearchAndBackspaceNotification)) { _ in
             selectedIndex = 0
@@ -725,7 +755,7 @@ struct HistoryPopupContent: View {
             guard let direction = note.object as? String else { return }
             switchFilterTab(direction: direction)
         }
-        .onChange(of: filterMode) { _, _ in
+        .onValueChange(of: filterMode) { _, _ in
             mouseSelectedItemId = nil
             commitPendingInlineEdit()
             closePreview()
@@ -733,11 +763,11 @@ struct HistoryPopupContent: View {
                 selectedIndex = displayItems.isEmpty ? 0 : 1
             }
         }
-        .onChange(of: searchText) { _, newValue in
+        .onValueChange(of: searchText) { _, newValue in
             commitPendingInlineEdit(restoreFocus: false)
             closeHoverPreview()
             selectedIndex = 0
-            if !newValue.isEmpty { OnboardingGuide.shared.record(.searched) }
+            if !newValue.isEmpty { onboarding.record(.searched) }
             searchTask?.cancel()
             if newValue.isEmpty {
                 withAnimation(ReduceMotion.animation(.easeInOut(duration: 0.25))) {
@@ -794,7 +824,7 @@ struct HistoryPopupContent: View {
             }
         }
         }
-        .onChange(of: selectedItemId) { _, newValue in
+        .onValueChange(of: selectedItemId) { _, newValue in
             if mouseSelectedItemId != newValue {
                 mouseSelectedItemId = nil
             }
@@ -807,7 +837,7 @@ struct HistoryPopupContent: View {
                 }
             }
         }
-        .onChange(of: selectedIndex) { _, newValue in
+        .onValueChange(of: selectedIndex) { _, newValue in
             if newValue == 0 && !backend.items.isEmpty {
                 isSearchFocused = true
                 isContainerFocused = false
@@ -818,6 +848,9 @@ struct HistoryPopupContent: View {
             } else {
                 isSearchFocused = false
                 isContainerFocused = true
+                if #unavailable(macOS 14.0), editingItemId == nil, let window = popupWindow {
+                    window.makeFirstResponder(window.focusTargetView)
+                }
             }
         }
     }
@@ -872,7 +905,7 @@ struct HistoryPopupContent: View {
             isSearchFocused = true
         }
         .animation(ReduceMotion.animation(.easeOut(duration: 0.15)), value: searchText.isEmpty)
-        .reportSpotlightFrame(.searchField)
+        .reportSpotlightFrame(.searchField, active: onboarding.isActive)
     }
 
     private func emptyMessageView(icon: String, title: String) -> some View {
@@ -995,10 +1028,18 @@ struct HistoryPopupContent: View {
     }
 
     @ViewBuilder
+    private var positionedList: some View {
+        if #available(macOS 14.0, *) {
+            itemsListScrollView
+                .scrollPosition(id: $scrollTarget)
+        } else {
+            itemsListScrollView
+        }
+    }
+
     private var itemsList: some View {
-        itemsListScrollView
-            .scrollPosition(id: $scrollTarget)
-            .onChange(of: selectedIndex) { oldValue, newValue in
+        positionedList
+            .onValueChange(of: selectedIndex) { oldValue, newValue in
                 Perf.instant("swift", "nav.applied", data: String(newValue))
                 if newValue == 0 {
                     selectedRowAnchor = nil
@@ -1014,7 +1055,13 @@ struct HistoryPopupContent: View {
                 if items.indices.contains(itemIndex) {
                     let item = items[itemIndex]
                     if mouseSelectedItemId != item.id {
-                        scrollTarget = scrollTargetForItem(at: itemIndex, movingUp: newValue < oldValue)
+                        let movingUp = newValue < oldValue
+                        if #available(macOS 14.0, *) {
+                            scrollTarget = scrollTargetForItem(at: itemIndex, movingUp: movingUp)
+                        } else {
+                            scrollUp = movingUp
+                            scrollTarget = movingUp ? scrollTargetForItem(at: itemIndex, movingUp: true) : item.id
+                        }
                     }
                     if hoverPreviewSource == .keyboard, keyboardPreviewTargetId != item.id {
                         closeHoverPreview()
@@ -1022,7 +1069,7 @@ struct HistoryPopupContent: View {
                     updatePreviewContent(item: item)
                 }
             }
-            .reportSpotlightFrame(.list, hasSelectedRow: selectedIndex > 0)
+            .reportSpotlightFrame(.list, active: onboarding.isActive, hasSelectedRow: selectedIndex > 0)
     }
 
     private static var rowChangeTransition: AnyTransition {
@@ -1036,7 +1083,7 @@ struct HistoryPopupContent: View {
                     .frame(height: 0)
                     .id(listTopAnchorID)
                 LazyVStack(spacing: 3, pinnedViews: [.sectionHeaders]) {
-                    let queueOrderByID = PasteQueueManager.shared.orderMap
+                    let queueOrderByID = queueManager.orderMap
                     let canToggleQueue = PasteDeliveryMode.current == .keystroke
                     ForEach(popupSections) { section in
                         Section {
@@ -1045,7 +1092,7 @@ struct HistoryPopupContent: View {
                                 let item = row.item
                                 let shortcut: String? = isCommandPressed && index < 9 ? "⌘\(index + 1)" : nil
                                 let isSelectedRow = selectedIndex == index + 1
-                                let spotlightRowArmed = OnboardingGuide.shared.isActive && isSelectedRow
+                                let spotlightRowArmed = onboarding.isActive && isSelectedRow
                                 let dialRowArmed = isRightCommandPressed && isSelectedRow
                                 let anchorRowArmed = isSelectedRow && (keyboardPreviewTargetId != nil || hoverPreviewSource == .keyboard)
                                 ItemRowView(
@@ -1174,15 +1221,15 @@ struct HistoryPopupContent: View {
             commitPendingInlineEdit()
             return
         }
-        if PasteQueueManager.shared.hasItems {
+        if queueManager.hasItems {
             mouseSelectedItemId = nil
             closeHoverPreview()
             guard PasteDeliveryMode.current == .keystroke else { return }
             withAnimation(AppleMotion.snappy) {
-                PasteQueueManager.shared.toggle(item)
+                queueManager.toggle(item)
             }
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-            OnboardingGuide.shared.record(.queueToggled)
+            onboarding.record(.queueToggled)
             return
         }
         let items = displayItems
@@ -1209,10 +1256,10 @@ struct HistoryPopupContent: View {
     private func toggleQueue(_ item: ClipboardItem) {
         closeHoverPreview()
         withAnimation(AppleMotion.snappy) {
-            PasteQueueManager.shared.toggle(item)
+            queueManager.toggle(item)
         }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-        OnboardingGuide.shared.record(.queueToggled)
+        onboarding.record(.queueToggled)
     }
 
     func scrollTargetForItem(at itemIndex: Int, movingUp: Bool = false) -> Int? {
@@ -1241,14 +1288,14 @@ struct HistoryPopupContent: View {
             HStack(spacing: 4) {
                 Image(systemName: "list.number")
                     .font(.system(size: 10, weight: .bold))
-                Text("已选 \(PasteQueueManager.shared.totalCount) 项")
+                Text("已选 \(queueManager.totalCount) 项")
                     .font(.system(size: 10, weight: .semibold))
             }
             .foregroundColor(Color(nsColor: .controlAccentColor))
 
             Spacer()
 
-            if PasteQueueManager.shared.hasItems {
+            if queueManager.hasItems {
                 Text("拖拽发送")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundColor(theme.popupPrimaryText)
@@ -1269,7 +1316,7 @@ struct HistoryPopupContent: View {
                            primary: false,
                            help: "清空粘贴队列（⎋）") {
                 withAnimation(AppleMotion.snappy) {
-                    PasteQueueManager.shared.cancel()
+                    queueManager.cancel()
                 }
             }
         }
@@ -1313,7 +1360,7 @@ struct HistoryPopupContent: View {
 
     private var bottomBar: some View {
         Group {
-            if PasteQueueManager.shared.hasItems {
+            if queueManager.hasItems {
                 queueBottomBar
             } else {
                 normalBottomBar

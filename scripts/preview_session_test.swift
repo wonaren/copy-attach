@@ -127,8 +127,20 @@ struct PreviewSessionTest {
             precondition(discarded == nil)
             let retried = await load(id + 4)
             precondition(retried != nil && probe.count(Int64(id + 4)) == 2)
+            let syncHit = ImageDecode.cachedPreviewImage(dbId: id + 4, maxPixel: 800)
+            precondition(syncHit != nil && syncHit === retried)
+            let preHit = await ImageDecode.predecodeImage(dbId: id + 4, sourceWidth: 1, sourceHeight: 1, maxPixel: 800)
+            precondition(preHit != nil && preHit === retried && probe.count(Int64(id + 4)) == 2)
+            let preMiss = await ImageDecode.predecodeImage(dbId: id + 5, sourceWidth: 1, sourceHeight: 1, maxPixel: 800, maxWaitNs: 500_000_000)
+            precondition(preMiss != nil && ImageDecode.cachedPreviewImage(dbId: id + 5, maxPixel: 800) === preMiss)
+            probe.block(Int64(id + 6))
+            let timedOut = await ImageDecode.predecodeImage(dbId: id + 6, sourceWidth: 1, sourceHeight: 1, maxPixel: 800, maxWaitNs: 20_000_000)
+            precondition(timedOut == nil)
+            await probe.waitForStart()
+            probe.finish.signal()
             ImageDecode.endPreviewSession(cancelSession)
+            precondition(ImageDecode.cachedPreviewImage(dbId: id + 4, maxPixel: 800) == nil)
         }
-        print("PASS: 8 rounds of overlapping owners, session eviction, stale completion and cancellation")
+        print("PASS: 8 rounds of overlapping owners, session eviction, stale completion, predecode and cancellation")
     }
 }

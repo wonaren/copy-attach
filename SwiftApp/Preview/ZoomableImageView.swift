@@ -33,8 +33,12 @@ final class ZoomableImageNSView: NSView {
         let isDifferentItem = (currentDbId != dbId || dbId == 0)
         currentDbId = dbId
         imagePixelSize = pixelSize
+        currentNSImage = nil
         if imageView.layer?.contents as? IOSurface !== surface?.surface {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             imageView.layer?.contents = surface?.surface
+            CATransaction.commit()
         }
         if isDifferentItem {
             resetZoom()
@@ -49,7 +53,10 @@ final class ZoomableImageNSView: NSView {
         imagePixelSize = newImage?.size ?? .zero
         if currentNSImage !== newImage {
             currentNSImage = newImage
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             imageView.layer?.contents = newImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            CATransaction.commit()
         }
         if isDifferentItem {
             resetZoom()
@@ -84,7 +91,10 @@ final class ZoomableImageNSView: NSView {
 
     override func layout() {
         super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         imageView.frame = bounds
+        CATransaction.commit()
     }
 
     override func viewDidMoveToWindow() {
@@ -231,8 +241,10 @@ final class ZoomableImageNSView: NSView {
     }
 
     private func commitTransform() {
+        CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageView.layer?.transform = buildTransform()
+        CATransaction.commit()
     }
 
     private func commitTransformAnimated(duration: CFTimeInterval = 0.35) {

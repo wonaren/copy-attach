@@ -23,7 +23,7 @@ private struct SlotSwapChip: Identifiable {
 }
 
 struct QuickSlotSettings: View {
-    let backend: ClipboardBackend
+    @ObservedObject var backend: ClipboardBackend
 
     @Environment(\.appTheme) private var theme
     @State private var confirmClear = false
@@ -89,7 +89,7 @@ struct QuickSlotSettings: View {
             dragReleaseTask?.cancel()
             dragReleaseTask = nil
         }
-        .onChange(of: draggingSlot) { _, slot in
+        .onValueChange(of: draggingSlot) { _, slot in
             dragReleaseTask?.cancel()
             dragReleaseTask = nil
             guard slot != nil else { return }

@@ -1,39 +1,31 @@
 import AppKit
-import Observation
+import Combine
 import SwiftUI
 
-@Observable
-final class PreviewDismissState {
-    var isDismissing = false
-    var duration: TimeInterval = 0.15
-    var scale: CGFloat = 1.04
-    var blur: CGFloat = 16.0
+final class PreviewDismissState: ObservableObject {
+    @Published var isDismissing = false
+    @Published var duration: TimeInterval = 0.15
+    @Published var scale: CGFloat = 1.04
+    @Published var blur: CGFloat = 16.0
 }
 
-@Observable
-final class MiniPreviewState {
-    var item: ClipboardItem
+final class MiniPreviewState: ObservableObject {
+    @Published var item: ClipboardItem
 
     init(item: ClipboardItem) {
         self.item = item
     }
 }
 
+struct MiniPreviewContent: View {
+    @ObservedObject var state: MiniPreviewState
+    let content: (ClipboardItem) -> PreviewContent
+
+    var body: some View { content(state.item) }
+}
+
 struct PreviewContent: View {
-    private enum ItemSource {
-        case fixed(ClipboardItem)
-        case mini(MiniPreviewState)
-
-        var item: ClipboardItem {
-            switch self {
-            case .fixed(let item): return item
-            case .mini(let state): return state.item
-            }
-        }
-    }
-
-    private let source: ItemSource
-    var item: ClipboardItem { source.item }
+    let item: ClipboardItem
     private let maxPixelOverride: Int?
     private let onTapWhenUnzoomed: (() -> Void)?
     private let onPaste: ((Int) -> Void)?
@@ -42,8 +34,8 @@ struct PreviewContent: View {
     private let onImageLoaded: ((DecodedImage) -> Void)?
     private let onFullImageLoaded: ((DecodedImage) -> Void)?
     private let showsZoomHint: Bool
-    private let hoverState: PreviewHoverState?
-    private let dismissState: PreviewDismissState?
+    @StateObject private var hoverState: PreviewHoverState
+    @StateObject private var dismissState: PreviewDismissState
     private let expandStartHeight: CGFloat?
     private let expandEndHeight: CGFloat?
     private let embedded: Bool
@@ -52,6 +44,7 @@ struct PreviewContent: View {
     @State private var imageDbId: Int?
     @State private var hasFailed = false
     @State private var hasAppeared = false
+    @State private var showLoadingIndicator = false
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
 
@@ -70,64 +63,7 @@ struct PreviewContent: View {
          expandStartHeight: CGFloat? = nil,
          expandEndHeight: CGFloat? = nil,
          embedded: Bool = false) {
-        self.init(source: .fixed(item),
-                  initialPreview: initialPreview,
-                  maxPixelOverride: maxPixelOverride,
-                  onTapWhenUnzoomed: onTapWhenUnzoomed,
-                  onPaste: onPaste,
-                  onClose: onClose,
-                  onPin: onPin,
-                  onImageLoaded: onImageLoaded,
-                  onFullImageLoaded: onFullImageLoaded,
-                  showsZoomHint: showsZoomHint,
-                  hoverState: hoverState,
-                  dismissState: dismissState,
-                  expandStartHeight: expandStartHeight,
-                  expandEndHeight: expandEndHeight,
-                  embedded: embedded)
-    }
-
-    init(miniState: MiniPreviewState,
-         maxPixelOverride: Int? = nil,
-         onTapWhenUnzoomed: (() -> Void)? = nil,
-         onImageLoaded: ((DecodedImage) -> Void)? = nil,
-         showsZoomHint: Bool = false,
-         hoverState: PreviewHoverState? = nil,
-         dismissState: PreviewDismissState? = nil) {
-        self.init(source: .mini(miniState),
-                  initialPreview: nil,
-                  maxPixelOverride: maxPixelOverride,
-                  onTapWhenUnzoomed: onTapWhenUnzoomed,
-                  onPaste: nil,
-                  onClose: nil,
-                  onPin: nil,
-                  onImageLoaded: onImageLoaded,
-                  onFullImageLoaded: nil,
-                  showsZoomHint: showsZoomHint,
-                  hoverState: hoverState,
-                  dismissState: dismissState,
-                  expandStartHeight: nil,
-                  expandEndHeight: nil,
-                  embedded: false)
-    }
-
-    private init(source: ItemSource,
-                 initialPreview: DecodedImage?,
-                 maxPixelOverride: Int?,
-                 onTapWhenUnzoomed: (() -> Void)?,
-                 onPaste: ((Int) -> Void)?,
-                 onClose: (() -> Void)?,
-                 onPin: (() -> Void)?,
-                 onImageLoaded: ((DecodedImage) -> Void)?,
-                 onFullImageLoaded: ((DecodedImage) -> Void)?,
-                 showsZoomHint: Bool,
-                 hoverState: PreviewHoverState?,
-                 dismissState: PreviewDismissState?,
-                 expandStartHeight: CGFloat?,
-                 expandEndHeight: CGFloat?,
-                 embedded: Bool) {
-        self.source = source
-        let item = source.item
+        self.item = item
         self.maxPixelOverride = maxPixelOverride
         self.onTapWhenUnzoomed = onTapWhenUnzoomed
         self.onPaste = onPaste
@@ -136,8 +72,8 @@ struct PreviewContent: View {
         self.onImageLoaded = onImageLoaded
         self.onFullImageLoaded = onFullImageLoaded
         self.showsZoomHint = showsZoomHint
-        self.hoverState = hoverState
-        self.dismissState = dismissState
+        self._hoverState = StateObject(wrappedValue: hoverState ?? PreviewHoverState())
+        self._dismissState = StateObject(wrappedValue: dismissState ?? PreviewDismissState())
         self.expandStartHeight = expandStartHeight
         self.expandEndHeight = expandEndHeight
         self.embedded = embedded
@@ -145,9 +81,18 @@ struct PreviewContent: View {
             if case .image(_, let dbId, _, _, _, _, _, _, _) = item { return dbId }
             return nil
         }()
-        let seeded = initialPreview ?? dbId.flatMap { id in
-            ClipboardBackend.shared.cachedThumbnail(dbId: id).map { DecodedImage(image: $0) }
-        }
+        let seeded: DecodedImage? = {
+            if let initialPreview { return initialPreview }
+            guard case .image(_, let id, let w, let h, _, _, _, _, _) = item, id != 0 else { return nil }
+            let screenSize = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
+            let scale = NSScreen.main?.backingScaleFactor ?? 2
+            let budget = maxPixelOverride
+                ?? ImageDecode.previewBudget(width: w, height: h, screenSize: screenSize, scale: scale)
+            if let cached = ImageDecode.cachedPreviewImage(dbId: id, maxPixel: budget) {
+                return cached
+            }
+            return ClipboardBackend.shared.cachedThumbnail(dbId: id).map { DecodedImage(image: $0) }
+        }()
         self._decoded = State(initialValue: seeded)
         self._imageDbId = State(initialValue: seeded == nil ? nil : dbId)
     }
@@ -202,11 +147,11 @@ struct PreviewContent: View {
             }
         }
         .scaleEffect(showsZoomHint && !hasAppeared ? ReduceMotion.scale(0.97) : 1.0)
-        .scaleEffect(dismissState?.isDismissing == true ? (dismissState?.scale ?? 1.04) : 1.0, anchor: .center)
-        .blur(radius: dismissState?.isDismissing == true ? (dismissState?.blur ?? 16.0) : 0.0)
-        .opacity(dismissState?.isDismissing == true ? 0.0 : 1.0)
-        .animation(ReduceMotion.animation(.easeOut(duration: dismissState?.duration ?? 0.15)),
-                   value: dismissState?.isDismissing)
+        .scaleEffect(dismissState.isDismissing ? dismissState.scale : 1.0, anchor: .center)
+        .blur(radius: dismissState.isDismissing ? dismissState.blur : 0.0)
+        .opacity(dismissState.isDismissing ? 0.0 : 1.0)
+        .animation(ReduceMotion.animation(.easeOut(duration: dismissState.duration)),
+                   value: dismissState.isDismissing)
         .onAppear {
             guard showsZoomHint else { return }
             withAnimation(ReduceMotion.animation(.spring(response: 0.18, dampingFraction: 0.86))) {
@@ -216,7 +161,7 @@ struct PreviewContent: View {
     }
 
     private var isHoveringBubble: Bool {
-        hoverState?.isHovering ?? false
+        hoverState.isHovering
     }
 
     @ViewBuilder
@@ -290,11 +235,14 @@ struct PreviewContent: View {
             decoded = nil
             imageDbId = nil
             hasFailed = false
+            showLoadingIndicator = false
         }
     }
 
     private func largeImageStack(dbId: Int, t: CGFloat) -> some View {
-        VStack(spacing: 0) {
+        let footerAlpha = t >= 1 ? 1 : min(max((t - 0.6) / 0.4, 0), 1)
+        let footerCollapsing = t < 0.6
+        return VStack(spacing: 0) {
             GeometryReader { geo in
                 let size = geo.size
                 let aspect = CGFloat(max(1, imagePixelSize.w)) / CGFloat(max(1, imagePixelSize.h))
@@ -308,7 +256,7 @@ struct PreviewContent: View {
             }
 
             Divider()
-                .opacity((colorScheme == .dark ? 0.12 : 0.08) * t)
+                .opacity((colorScheme == .dark ? 0.12 : 0.08) * footerAlpha)
                 .frame(height: t)
                 .background(theme.popupBackgroundSolid)
 
@@ -318,11 +266,11 @@ struct PreviewContent: View {
                 onPaste: onPaste,
                 onClose: onClose,
                 onPin: onPin,
-                collapsing: t < 1
+                collapsing: footerCollapsing
             )
             .frame(height: PreviewFooterBar.height * t)
             .background(theme.popupBackgroundSolid)
-            .opacity(t)
+            .opacity(footerAlpha)
         }
     }
 
@@ -370,21 +318,33 @@ struct PreviewContent: View {
         ZStack {
             Rectangle()
                 .fill(theme.previewBackground)
-            VStack(spacing: 12) {
-                Image(systemName: "photo")
-                    .font(.system(size: 32))
-                    .foregroundColor(theme.previewSecondaryText)
-                    .reduceMotionSymbol(.pulse)
-                Text("载入预览中…")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(theme.previewSecondaryText)
+            if showLoadingIndicator {
+                VStack(spacing: 12) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 32))
+                        .foregroundColor(theme.previewSecondaryText)
+                        .reduceMotionSymbol(.pulse())
+                    Text("载入预览中…")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(theme.previewSecondaryText)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .linearShimmer(isActive: true, duration: 1.3)
+                .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
-        .linearShimmer(isActive: true, duration: 1.3)
         .contentShape(Rectangle())
         .onTapGesture { onTapWhenUnzoomed?() }
+        .task(id: imageLoadKey) {
+            showLoadingIndicator = false
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(ReduceMotion.animation(.easeOut(duration: 0.15))) {
+                showLoadingIndicator = true
+            }
+        }
     }
 
     private var miniHoverHint: some View {
@@ -416,7 +376,9 @@ struct PreviewContent: View {
     }
 
     private func applyImage(_ newImage: DecodedImage) {
-        decoded = newImage
+        if decoded !== newImage {
+            decoded = newImage
+        }
         imageDbId = currentDbId
         onImageLoaded?(newImage)
         onFullImageLoaded?(newImage)
@@ -429,8 +391,16 @@ struct PreviewContent: View {
         perfLoad?.data = "cancelled"
         defer { perfLoad?.end() }
 
+        let screenSize = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let size = imagePixelSize
+        let maxPixel = maxPixelOverride
+            ?? ImageDecode.previewBudget(width: size.w, height: size.h,
+                                         screenSize: screenSize, scale: scale)
+
         if imageDbId != dbId {
-            decoded = ClipboardBackend.shared.cachedThumbnail(dbId: dbId).map { DecodedImage(image: $0) }
+            decoded = ImageDecode.cachedPreviewImage(dbId: dbId, maxPixel: maxPixel)
+                ?? ClipboardBackend.shared.cachedThumbnail(dbId: dbId).map { DecodedImage(image: $0) }
             imageDbId = dbId
             hasFailed = false
         }
@@ -439,12 +409,6 @@ struct PreviewContent: View {
             onImageLoaded?(decoded)
         }
 
-        let screenSize = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
-        let size = imagePixelSize
-        let maxPixel = maxPixelOverride
-            ?? ImageDecode.previewBudget(width: size.w, height: size.h,
-                                         screenSize: screenSize, scale: scale)
         let loaded = await ImageDecode.previewImageAsync(dbId: dbId,
                                                          sourceWidth: size.w,
                                                          sourceHeight: size.h,

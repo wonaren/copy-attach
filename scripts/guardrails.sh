@@ -11,7 +11,8 @@ if [ "${1:-}" = "--selftest" ]; then
     SELFTEST_FAIL=0
     fresh() {
         rm -rf "$TMP_ROOT/repo"
-        mkdir -p "$TMP_ROOT/repo"
+        mkdir -p "$TMP_ROOT/repo/build"
+        cp build/package_dmg.sh "$TMP_ROOT/repo/build/"
         rsync -a src SwiftApp scripts docs perf build.sh stress_test.sh Cargo.toml CHANGELOG.md "$TMP_ROOT/repo/"
     }
     run_guardrails() {
@@ -94,6 +95,11 @@ if [ "${1:-}" = "--selftest" ]; then
     "selftest": Scope("E0"),
 ' "$TMP_ROOT/repo/scripts/verify.py"; run_guardrails; expect_fail G015-missing G015
     fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();old="    touch_history: bool,\n) -> c_int {\n";assert old in s;open(p,"w").write(s.replace(old,old+"    if let Ok(mut _cb) = Clipboard::new() { let _ = _cb.set_text(\"selftest\"); }\n",1))' "$TMP_ROOT/repo/src/ffi/paste.rs"; run_guardrails; expect_fail G016 G016
+    fresh; run_guardrails; expect_clean G017-dual-arch
+    fresh; sed -i '' 's/^MIN_MACOS=.*/MIN_MACOS="15.0"/' "$TMP_ROOT/repo/build.sh"; run_guardrails; expect_fail G017-minos G017
+    fresh; sed -i '' 's/-target ".*-apple-macosx.*"/-target arm64-apple-macosx15.0/' "$TMP_ROOT/repo/build.sh"; run_guardrails; expect_fail G017-target G017
+    fresh; sed -i '' 's/^ARCH=.*/ARCH="$(uname -m)"/' "$TMP_ROOT/repo/build/package_dmg.sh"; run_guardrails; expect_fail G017-package G017
+    fresh; printf '\nARCH="$(uname -m)"\n' >> "$TMP_ROOT/repo/build/package_dmg.sh"; run_guardrails; expect_fail G017-override G017
     fresh; printf '\nprintf x | pbcopy\n' >> "$TMP_ROOT/repo/scripts/stress/data_suite.sh"; run_guardrails; expect_fail G018-pbcopy G018
     fresh; printf '\nopen "$APP"\n' >> "$TMP_ROOT/repo/perf/collect.sh"; run_guardrails; expect_fail G018-open G018
     fresh; printf '\nkillall CopyAttach\n' >> "$TMP_ROOT/repo/stress_test.sh"; run_guardrails; expect_fail G018-kill G018
@@ -423,6 +429,18 @@ if [ "$g16_rc" -eq 0 ]; then
 else
     fail "粘贴路径破坏权限顺序或自写抑制（权限检查必须早于任何剪贴板写入）："
     printf '%s\n' "$g16_out" | sed 's/^/    /'
+fi
+
+section G017 "双架构 macOS 13.3 构建与 DMG 命名"
+if [ "$(grep '^MIN_MACOS=' build.sh)" = 'MIN_MACOS="13.3"' ] &&
+   grep -Fq 'MACOSX_DEPLOYMENT_TARGET="${MIN_MACOS}" cargo build --release --target "${RUST_TARGET}"' build.sh &&
+   grep -Fq -- '-target "${ARCH}-apple-macosx${MIN_MACOS}"' build.sh &&
+   ! grep -Eq '(arm64|x86_64)-apple-macosx' build.sh &&
+   grep -Fq 'ARCH=$(lipo -archs "${APP_PATH}/Contents/MacOS/CopyAttach")' build/package_dmg.sh &&
+   ! grep -Eq 'uname[[:space:]]+-m' build/package_dmg.sh; then
+    pass "Swift 与 Rust 共用 13.3，DMG 读取产物架构"
+else
+    fail "构建必须使用 ARCH 和 MIN_MACOS=13.3，DMG 必须从 lipo 读取架构"
 fi
 
 section G018 "测试脚本全量隔离在 cua_agent（禁止干扰主用户）"

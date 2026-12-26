@@ -1,18 +1,17 @@
 import Foundation
-import Observation
+import Combine
 
-@Observable
 @MainActor
-final class UpdateBadge {
+final class UpdateBadge: ObservableObject {
     static let shared = UpdateBadge()
 
     static let pendingVersionKey = "PendingUpdateVersion"
     static let pendingNotesKey = "PendingUpdateNotes"
     private static let seenVersionKey = "SeenUpdateVersion"
 
-    private(set) var latestVersion: String?
+    @Published private(set) var latestVersion: String?
     private(set) var isChecking = false
-    private(set) var hasUnseenUpdate = false
+    @Published private(set) var hasUnseenUpdate = false
 
     private var lastAttempt: Date?
 

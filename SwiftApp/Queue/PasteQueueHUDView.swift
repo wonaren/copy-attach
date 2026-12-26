@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct PasteQueueHUDView: View {
-    private var manager: PasteQueueManager { PasteQueueManager.shared }
+    @ObservedObject private var manager = PasteQueueManager.shared
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
 
@@ -105,7 +105,7 @@ struct PasteQueueHUDView: View {
                 .font(.system(size: 14, weight: .bold))
                 .foregroundColor(manager.failedSkipCount > 0
                                  ? Color(nsColor: .systemOrange) : Color(nsColor: .systemGreen))
-                .reduceMotionSymbol(.bounce, value: manager.isFinished)
+                .reduceMotionSymbol(.bounce(manager.isFinished))
             Text(manager.failedSkipCount > 0
                  ? "已跳过 \(manager.failedSkipCount) 个失效项"
                  : "全部粘贴完成")

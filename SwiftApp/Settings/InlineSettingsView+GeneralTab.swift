@@ -65,7 +65,7 @@ extension InlineSettingsView {
         )
         .animation(ReduceMotion.animation(.spring(response: 0.3, dampingFraction: 0.72)), value: showDragGuide)
         .animation(ReduceMotion.animation(.spring(response: 0.3, dampingFraction: 0.72)), value: backend.permissionGranted)
-        .onChange(of: backend.permissionGranted) { _, granted in
+        .onValueChange(of: backend.permissionGranted) { _, granted in
             if granted {
                 withAnimation(ReduceMotion.animation(.spring(response: 0.3, dampingFraction: 0.72))) {
                     showDragGuide = false
@@ -155,7 +155,7 @@ extension InlineSettingsView {
                 desc: "在 macOS 系统启动时自动开启 CopyAttach。",
                 isOn: $launchAtLogin
             )
-            .onChange(of: launchAtLogin) { _, newValue in
+            .onValueChange(of: launchAtLogin) { _, newValue in
                 UserDefaults.standard.set(newValue, forKey: "LaunchAtLogin")
                 do {
                     if newValue {
@@ -177,7 +177,7 @@ extension InlineSettingsView {
                 desc: "关闭设置面板后，保持应用在菜单栏与后台继续运行。",
                 isOn: $runInBackground
             )
-            .onChange(of: runInBackground) { _, newValue in
+            .onValueChange(of: runInBackground) { _, newValue in
                 UserDefaults.standard.set(newValue, forKey: "RunInBackground")
             }
             sectionDivider().padding(.vertical, 7)
@@ -198,7 +198,7 @@ extension InlineSettingsView {
                 desc: "控制 CopyAttach 图标在 macOS 顶部状态栏的显示与隐藏。",
                 isOn: $showMenuBarIcon
             )
-            .onChange(of: showMenuBarIcon) { _, newValue in
+            .onValueChange(of: showMenuBarIcon) { _, newValue in
                 if newValue {
                     UserDefaults.standard.set(false, forKey: HistoryPopupContent.menuBarHintDismissedKey)
                 }
@@ -211,7 +211,7 @@ extension InlineSettingsView {
                 desc: "记录诊断日志到 /tmp/copyattach_debug.log；默认关闭。",
                 isOn: $debugLogging
             )
-            .onChange(of: debugLogging) { _, newValue in
+            .onValueChange(of: debugLogging) { _, newValue in
                 backend.setDebugLogging(newValue)
             }
         }

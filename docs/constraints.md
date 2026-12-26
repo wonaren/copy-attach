@@ -20,8 +20,11 @@
 
 ### 分发与签名
 
+- `build.sh` 的 `MIN_MACOS=13.3` 同时约束 Swift、Rust 和产物 plist。每个 App 只有一个架构，签名前后检查主程序和 dylib，主程序 minos 必须为 13.3，dylib 不高于它。发布辅助程序按宿主编译。打包从主程序读架构。
+- 同一版本提供两个 DMG。CI 在 `macos-latest` 交叉构建，发布需要 Developer ID、强化运行时和最终 DMG 的公证与装订。蓝奏云每个 ZIP 仅含同名 DMG。更新器按编译架构选包，缺包或包内主程序、dylib 架构不符时明确报错。
+
 - v0.108.0 起免费开源，无 License Server；商业版封存在 `archive/commercial-v0.107` 分支与 `v0.107.10-commercial-final` 标签，不要重新引入授权代码。
-- Homebrew cask 在 `wonaren/homebrew-tap`，由 Release job dispatch 自动同步，无需手改。
+- Homebrew cask 在 `wonaren/homebrew-tap`，由 Release job dispatch 触发同步。Cask 及其同步脚本须分别处理两个架构的 SHA-256。
 - CI（`.github/workflows/build.yml`）：`build` job 必须声明 `environment: src2release-env` 才读得到签名 secrets；证书配了却找不到身份必须 `exit 1`；公证作用于 `build/package_dmg.sh` 产出的最终 DMG。
 - Release 直接发到 `wonaren/copy-attach`；应用内更新与 README 链接都指向它，资产路径 `releases/download/v<version>/CopyAttach-<version>-macos-<arch>.dmg`。
 - 必须用正式签名身份构建（ad-hoc 的 cdhash 每次都变，影响 TCC/辅助功能授权）。`build.sh` 按 `Developer ID Application|Apple Development` 过滤取身份，不要改成「取第一个 codesigning 身份」。验证：`codesign -dv --verbose=4 CopyAttach.app | grep Authority` 必须是身份证书而非 `Signature=adhoc`。
@@ -40,7 +43,7 @@
 |---|---|
 | `ffi/` | FFI 导出（8 个子模块）：`snapshot` / `search` / `init` / `accessors` / `paste` / `history` / `backup` / `stress` |
 | `db/` | SQLite write-through：`schema`（连接/FTS5/`user_version` 迁移/`COPYATTACH_DATA_DIR`）、`crud`、`search`（FTS/LIKE）、`backup`。禁用 mmap，4MB page cache |
-| `monitor.rs` | 每 500ms 轮询 changeCount，write-through DB，ignore rules；同一次复制的连发写入折叠为一次捕获（`BURST_QUIET` / `BURST_REPEAT_WINDOW`） |
+| `monitor.rs` | 每 500ms 轮询 changeCount，write-through DB，ignore rules；同一次复制的连发写入折叠为一次捕获（`BURST_QUIET` / `BURST_REPEAT_WINDOW`）；读取文本为空时短重试（剪贴板分步写入竞态，读取失败不得丢弃已观察到的变化） |
 | `backend.rs` | `OnceLock<Backend>` 单例、entry_id、原子计数器、自写抑制、变更等待、捕获计数（只在 monitor 真实捕获时 +1，驱动复制音效）、`clipboard_nudge_monitor` 快速轮询窗口 |
 | `image.rs` | 解码多格式，**编码只有 PNG**，缩略图等比 fit 进 920×200px，FNV-1a 哈希 |
 | `macos.rs` | NSPasteboard、CGEventPost、AX 权限。cfg-gated，非 macOS 为空桩 |
@@ -98,6 +101,9 @@ LSUIElement agent app：无 Dock 图标，只有 MenuBarExtra + 浮动 NSPanel�
 
 ### 弹窗与窗口
 
+- SwiftUI 状态模型使用 `ObservableObject`。只发布视图读取的状态，缓存、任务、计时器与内部计数保持普通属性。单例和外部输入用 `@ObservedObject`，视图持有的模型用 `@StateObject`。行视图接收值，避免每行订阅整个后端。
+- 13.3 保留三处 `safeAreaRegions = []`。14+ 保留原生键盘、滚动、符号动画和钉图 display link。13 的键盘转发必须让位于菜单、输入法组字和行内编辑，切标签先滚到顶再异步切换。两条路径共用选中、Esc 分层和弹簧步进逻辑。
+
 - **生命周期**：`LifecycleState`（closed/opening/open/closing）；closing 阶段再按快捷键走 `reverseToOpen()`，不要冷启动重建。
 - **开合缩放不走 SwiftUI `scaleEffect`**（每帧重新栅格化整棵树，字形位图永久滞留），用窗口层 `setContentScale` + `CASpringAnimation`。保留淡入看门狗。
 - **关闭**：前必须 `makeFirstResponder(nil)`；失焦关闭由 0.4s Timer 保证执行；关闭时置空 `contentView` 与 `popupHostingView` 释放视图图。
@@ -129,4 +135,4 @@ LSUIElement agent app：无 Dock 图标，只有 MenuBarExtra + 浮动 NSPanel�
 
 ## 构建依赖
 
-macOS 15.0+、Xcode 16+（macOS SDK 15.0）、Rust 1.75+、Swift 6+。
+运行目标为 macOS 13.3+（Apple Silicon 和 Intel）。构建使用 Xcode 16+（macOS SDK 15.0+）、Rust 1.75+、Swift 6+。

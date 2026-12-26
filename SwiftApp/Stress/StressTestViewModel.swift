@@ -78,13 +78,12 @@ struct StressReport: Codable {
 }
 
 @MainActor
-@Observable
-class StressTestViewModel {
-    var report: StressReport?
-    var isRunning = false
-    var progress: String = ""
+class StressTestViewModel: ObservableObject {
+    @Published var report: StressReport?
+    @Published var isRunning = false
+    @Published var progress: String = ""
     var progressPercent: Double = 0
-    var logLines: [String] = ["应力测试面板已就绪"]
+    @Published var logLines: [String] = ["应力测试面板已就绪"]
 
     func injectTestData(count: Int = 10000, textRatio: Double = 0.6, seed: Int64 = 42) {
         isRunning = true

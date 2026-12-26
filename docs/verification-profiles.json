@@ -175,6 +175,13 @@
       "acceptance": "逐项验证关键设置副作用、持久化和窗口生命周期",
       "scenario": "manual"
     },
+    "双架构构建与 Ventura 兼容": {
+      "suites": ["ui_suite"],
+      "evidence": ["screenshot", "log", "perf", "vmmap"],
+      "rounds": 8,
+      "acceptance": "核对两架构的签名、最低系统和下载目标，隔离启动并复测弹窗交互、性能与内存",
+      "scenario": "all"
+    },
     "更新检查 / 安装": {
       "suites": [],
       "evidence": [

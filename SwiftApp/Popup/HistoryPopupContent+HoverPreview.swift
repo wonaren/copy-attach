@@ -15,7 +15,7 @@ extension HistoryPopupContent {
         isDismissing
             || editingItemId != nil
             || showPreview
-            || OnboardingGuide.shared.isActive
+            || onboarding.isActive
             || popupWindow?.isPresentingModalPanel == true
             || popupWindow?.isItemDragInProgress == true
             || popupWindow?.isOpenOrOpening != true
@@ -34,7 +34,7 @@ extension HistoryPopupContent {
         switch item {
         case .image(_, let dbId, _, _, _, _, _, _, _):
             return dbId != 0
-        case .text(_, _, _, _, _, _, let preview, _):
+        case .text(_, _, _, _, _, _, let preview):
             return !preview.isEmpty
         }
     }
@@ -221,6 +221,8 @@ extension HistoryPopupContent {
             expanded = item
         }
         cancelPendingHoverPreview()
+        previewOpenTask?.cancel()
+        previewOpenTask = nil
         hoverPreviewHideTask?.cancel()
         hoverPreviewHideTask = nil
         sidePreviewAutoHideTask?.cancel()
@@ -241,8 +243,8 @@ extension HistoryPopupContent {
         mini.expandToLarge(item: expanded, centerAt: NSPoint(x: popup.frame.midX, y: popup.frame.midY)) {
             NSApp.activate(ignoringOtherApps: true)
             mini.orderFrontRegardless()
-            OnboardingGuide.shared.record(.previewed)
-            OnboardingGuide.shared.refreshSpotlight()
+            onboarding.record(.previewed)
+            onboarding.refreshSpotlight()
         }
     }
 
@@ -306,6 +308,8 @@ extension HistoryPopupContent {
         pinDragItem = item
         pinDragMini = mini
         cancelPendingHoverPreview()
+        previewOpenTask?.cancel()
+        previewOpenTask = nil
         hoverPreviewHideTask?.cancel()
         hoverPreviewHideTask = nil
         sidePreviewAutoHideTask?.cancel()

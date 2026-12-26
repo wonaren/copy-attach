@@ -1,10 +1,9 @@
 import AppKit
 import Foundation
-import Observation
+import Combine
 
-@Observable
 @MainActor
-final class BatchDispenseRunner {
+final class BatchDispenseRunner: ObservableObject {
     static let shared = BatchDispenseRunner()
 
     enum Phase: Equatable {
@@ -13,16 +12,16 @@ final class BatchDispenseRunner {
         case finished(sent: Int, total: Int, notice: String?)
     }
 
-    private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle
 
     private static let dropSettleNanos: UInt64 = 250_000_000
 
     private static let interItemGapNanos: UInt64 = 150_000_000
 
-    @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var teardownTask: Task<Void, Never>?
+    private var task: Task<Void, Never>?
+    private var teardownTask: Task<Void, Never>?
 
-    @ObservationIgnored private var userCancelled = false
+    private var userCancelled = false
 
     private init() {}
 
@@ -123,12 +122,11 @@ final class BatchDispenseRunner {
     }
 }
 
-@Observable
 @MainActor
-final class BatchHUDNotice {
+final class BatchHUDNotice: ObservableObject {
     static let shared = BatchHUDNotice()
-    private(set) var text: String?
-    @ObservationIgnored private var clearTask: Task<Void, Never>?
+    @Published private(set) var text: String?
+    private var clearTask: Task<Void, Never>?
 
     private init() {}
 

@@ -121,17 +121,25 @@ final class UpdateDownloader: NSObject, ObservableObject, URLSessionDownloadDele
             break
         }
         debugLog("[update] downloading from GitHub: \(url.absoluteString)")
-        return try await downloadFile(from: url)
+        return try await downloadFile(from: url, fileName: url.lastPathComponent)
+    }
+
+    #if arch(arm64)
+    private static let architecture = "arm64"
+    #elseif arch(x86_64)
+    private static let architecture = "x86_64"
+    #else
+    #error("Unsupported CopyAttach architecture")
+    #endif
+
+    private static func assetName(version: String) -> String {
+        "CopyAttach-\(normalizeVersion(version))-macos-\(architecture)"
     }
 
     private func githubAssetURL(version: String) -> URL {
         let cleanVersion = Self.normalizeVersion(version)
-        #if arch(arm64)
-        let arch = "arm64"
-        #else
-        let arch = "x86_64"
-        #endif
-        guard let url = URL(string: "https://github.com/wonaren/copy-attach/releases/download/v\(cleanVersion)/CopyAttach-\(cleanVersion)-macos-\(arch).dmg") else {
+        let asset = Self.assetName(version: cleanVersion)
+        guard let url = URL(string: "https://github.com/wonaren/copy-attach/releases/download/v\(cleanVersion)/\(asset).dmg") else {
             preconditionFailure("Invalid generated GitHub asset URL")
         }
         return url
@@ -163,29 +171,11 @@ final class UpdateDownloader: NSObject, ObservableObject, URLSessionDownloadDele
         guard let files = listJSON["data"] as? [[String: Any]] else {
             throw UpdateError.lanzou("蓝奏云文件列表解析失败")
         }
-        #if arch(arm64)
-        let wantedArch = "arm64"
-        let otherArch = "x86_64"
-        #else
-        let wantedArch = "x86_64"
-        let otherArch = "arm64"
-        #endif
-        let versionTokens = ["v\(cleanVersion)-", "\(cleanVersion)-"]
-        let candidates: [(name: String, id: String)] = files.compactMap { file in
-            guard let name = file["fileName"] as? String,
-                  let id = file["fileId"] as? String,
-                  name.lowercased().hasSuffix(".zip"),
-                  versionTokens.contains(where: { name.contains($0) }) else { return nil }
-            return (name, id)
+        let fileName = Self.assetName(version: cleanVersion) + ".zip"
+        guard let fileID = files.first(where: { $0["fileName"] as? String == fileName })?["fileId"] as? String,
+              !fileID.isEmpty else {
+            throw UpdateError.lanzou("蓝奏云上未找到安装包 \(fileName)")
         }
-        let chosen = candidates.first { $0.name.contains(wantedArch) }
-            ?? candidates.first { !$0.name.contains(otherArch) }
-        guard let entry = chosen else {
-            let seen = candidates.map(\.name).prefix(5).joined(separator: ", ")
-            throw UpdateError.lanzou("蓝奏云上未找到版本 \(cleanVersion) 的 \(wantedArch) 安装包（候选：\(seen.isEmpty ? "无" : seen)）")
-        }
-        let fileName = entry.name
-        let fileID = entry.id
         debugLog("[update] lanzou (NFD) found: \(fileName)")
 
         let fileURL = Self.lanzouFileBase + fileID
@@ -199,7 +189,7 @@ final class UpdateDownloader: NSObject, ObservableObject, URLSessionDownloadDele
             throw UpdateError.lanzou("蓝奏云直链解析失败")
         }
         debugLog("[update] lanzou direct link resolved: \(directURL.host ?? "?")")
-        return try await downloadFile(from: directURL)
+        return try await downloadFile(from: directURL, fileName: fileName)
     }
 
     private func fetchJSON(_ url: URL) async throws -> [String: Any] {
@@ -219,10 +209,10 @@ final class UpdateDownloader: NSObject, ObservableObject, URLSessionDownloadDele
         return json
     }
 
-    private func downloadFile(from url: URL) async throws -> URL {
+    private func downloadFile(from url: URL, fileName: String) async throws -> URL {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("CopyAttachUpdate", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let destination = dir.appendingPathComponent(url.lastPathComponent.isEmpty ? "installer.bin" : url.lastPathComponent)
+        let destination = dir.appendingPathComponent(fileName)
         try? FileManager.default.removeItem(at: destination)
 
         var request = URLRequest(url: url)
@@ -250,9 +240,9 @@ final class UpdateDownloader: NSObject, ObservableObject, URLSessionDownloadDele
             let unzipDir = workDir.appendingPathComponent("unzipped", isDirectory: true)
             try fm.createDirectory(at: unzipDir, withIntermediateDirectories: true)
             try runAndCheck("/usr/bin/ditto", ["-x", "-k", package.path, unzipDir.path], "解压安装包失败")
-            guard let found = try fm.contentsOfDirectory(at: unzipDir, includingPropertiesForKeys: nil)
-                .first(where: { $0.pathExtension.lowercased() == "dmg" }) else {
-                throw UpdateError.install("安装包内未找到 DMG")
+            let found = unzipDir.appendingPathComponent(Self.assetName(version: version) + ".dmg")
+            guard fm.fileExists(atPath: found.path) else {
+                throw UpdateError.install("安装包内未找到匹配的 DMG")
             }
             dmg = found
         }
@@ -271,6 +261,8 @@ final class UpdateDownloader: NSObject, ObservableObject, URLSessionDownloadDele
         guard fm.fileExists(atPath: appSrc.path) else {
             throw UpdateError.install("安装包内缺少 CopyAttach.app")
         }
+
+        try validatePackageArchitectures(at: appSrc)
 
         let appDest = Bundle.main.bundleURL
         let staging = appDest.deletingLastPathComponent()
@@ -313,16 +305,36 @@ final class UpdateDownloader: NSObject, ObservableObject, URLSessionDownloadDele
         try runAndCheck("/bin/bash", [scriptURL.path], "启动更新脚本失败")
     }
 
+    func validatePackageArchitectures(at appURL: URL) throws {
+        let fm = FileManager.default
+        let files = [
+            appURL.appendingPathComponent("Contents/MacOS/CopyAttach"),
+            appURL.appendingPathComponent("Contents/Frameworks/libcopy_attach.dylib"),
+        ]
+        for file in files {
+            guard fm.fileExists(atPath: file.path) else {
+                throw UpdateError.install("安装包内缺少 \(file.lastPathComponent)")
+            }
+            let archs = try runCapture("/usr/bin/lipo", ["-archs", file.path], includeStandardError: false)
+                .split(whereSeparator: \.isWhitespace)
+                .map(String.init)
+            guard archs == [Self.architecture] else {
+                let found = archs.isEmpty ? "未知" : archs.joined(separator: " ")
+                throw UpdateError.install("安装包架构与当前应用不符（期望 \(Self.architecture)，实际 \(found)）")
+            }
+        }
+    }
+
     private var debugLogPath: String { "/tmp/copyattach_debug.log" }
 
     @discardableResult
-    private func runCapture(_ executable: String, _ arguments: [String]) throws -> String {
+    private func runCapture(_ executable: String, _ arguments: [String], includeStandardError: Bool = true) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = pipe
+        process.standardError = includeStandardError ? pipe : FileHandle.nullDevice
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {

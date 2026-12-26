@@ -11,7 +11,7 @@ extension HistoryPopupContent {
 
     func batchDragPlan(for item: ClipboardItem) -> BatchDragPlan? {
         guard PasteDeliveryMode.current == .keystroke else { return nil }
-        let queue = PasteQueueManager.shared
+        let queue = queueManager
         guard queue.hasItems,
               queue.isQueued(item),
               let payload = queue.queueItems.first else { return nil }
@@ -68,7 +68,7 @@ extension HistoryPopupContent {
             searchResults.removeAll { $0.id == item.id }
         }
         guard deleted else { return }
-        OnboardingGuide.shared.record(.deleted)
+        onboarding.record(.deleted)
         if backend.items.isEmpty {
             selectedIndex = 0
             searchText = ""
@@ -102,7 +102,7 @@ extension HistoryPopupContent {
 
     func startPasteQueue() {
         guard !isDismissing, editingItemId == nil else { return }
-        guard PasteQueueManager.shared.hasItems else {
+        guard queueManager.hasItems else {
             showToast("粘贴队列已空", icon: "exclamationmark.triangle.fill")
             return
         }
@@ -111,14 +111,14 @@ extension HistoryPopupContent {
                       icon: "doc.on.clipboard")
             return
         }
-        let outcome = PasteQueueManager.shared.startDispensing {
+        let outcome = queueManager.startDispensing {
             closePreview()
             onClose()
             backend.restorePasteTargetFocus(force: true)
         }
         switch outcome {
         case .started:
-            OnboardingGuide.shared.record(.queueStarted)
+            onboarding.record(.queueStarted)
         case .eventTapUnavailable:
             showToast("无法接管 ⌘V，请检查辅助功能权限",
                       icon: "exclamationmark.triangle.fill")
@@ -178,7 +178,7 @@ extension HistoryPopupContent {
         }
         closePreview()
 
-        OnboardingGuide.shared.record(.undone)
+        onboarding.record(.undone)
         let remaining = backend.undoDepth()
         if remaining > 0 {
             showToast("已恢复删除记录（还可撤销 \(remaining) 步）", icon: "arrow.uturn.backward.circle.fill")

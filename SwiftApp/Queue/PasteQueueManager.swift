@@ -1,11 +1,10 @@
 import AppKit
 import Foundation
-import Observation
+import Combine
 import SwiftUI
 
-@Observable
 @MainActor
-final class PasteQueueManager {
+final class PasteQueueManager: ObservableObject {
     static let shared = PasteQueueManager()
 
     enum QueueStatus: Equatable {
@@ -21,23 +20,20 @@ final class PasteQueueManager {
     }
 
     private(set) var status: QueueStatus = .idle
-    private(set) var queueItems: [ClipboardItem] = []
-    private(set) var currentIndex: Int = 0
-    private(set) var isFinished: Bool = false
+    @Published private(set) var queueItems: [ClipboardItem] = []
+    @Published private(set) var currentIndex: Int = 0
+    @Published private(set) var isFinished: Bool = false
 
-    private(set) var skippedNotice: String?
+    @Published private(set) var skippedNotice: String?
 
-    private(set) var failedSkipCount: Int = 0
+    @Published private(set) var failedSkipCount: Int = 0
 
     private(set) var pendingBatchRetry = false
 
-    @ObservationIgnored
     private var finishTask: Task<Void, Never>?
 
-    @ObservationIgnored
     private var noticeTask: Task<Void, Never>?
 
-    @ObservationIgnored
     private var watchdogTimer: Timer?
 
     private init() {}

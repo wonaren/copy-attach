@@ -5,9 +5,9 @@ extension HistoryPopupContent {
     func handleEscape() {
         if editingItemId != nil {
             cancelInlineEditing()
-        } else if PasteQueueManager.shared.hasItems {
+        } else if queueManager.hasItems {
             withAnimation(AppleMotion.snappy) {
-                PasteQueueManager.shared.cancel()
+                queueManager.cancel()
             }
         } else if showPreview {
             closePreview()
@@ -108,22 +108,62 @@ extension HistoryPopupContent {
     }
 
     func openPreview(item: ClipboardItem) {
-        let perfPreview = PerfSpan.start("swift", "preview.open")
         guard let popup = popupWindow, popup.isOpenOrOpening, !isDismissing else { return }
+        previewOpenTask?.cancel()
+        previewOpenTask = nil
         if case .image(_, 0, _, _, _, _, _, _, _) = item {
-            perfPreview?.end()
             showToast("图片仍在编码，请稍后再试", icon: "photo")
             return
         }
         closeHoverPreview()
-        let popupCenter = NSPoint(x: popup.frame.midX, y: popup.frame.midY)
         guard let previewItem = fullTextItem(item) else {
             showToast("内容加载失败，请重试", icon: "exclamationmark.triangle.fill")
             return
         }
+        if case .image(_, let dbId, let width, let height, _, _, _, _, _) = previewItem {
+            let screen = popup.screen ?? NSScreen.main
+            let budget = ImageDecode.previewBudget(
+                width: width,
+                height: height,
+                screenSize: screen?.visibleFrame.size ?? CGSize(width: 1440, height: 900),
+                scale: screen?.backingScaleFactor ?? 2
+            )
+            if let cached = ImageDecode.cachedPreviewImage(dbId: dbId, maxPixel: budget) {
+                presentPreviewWindow(item: previewItem, initialPreview: cached, in: popup)
+                return
+            }
+            let session = popup.closeSessionGeneration
+            previewOpenTask = Task { @MainActor in
+                let predecoded = await ImageDecode.predecodeImage(
+                    dbId: dbId,
+                    sourceWidth: width,
+                    sourceHeight: height,
+                    maxPixel: budget
+                )
+                guard !Task.isCancelled,
+                      let currentPopup = popupWindow,
+                      currentPopup === popup,
+                      currentPopup.isOpenOrOpening,
+                      currentPopup.closeSessionGeneration == session,
+                      !isDismissing,
+                      !showPreview else { return }
+                previewOpenTask = nil
+                presentPreviewWindow(item: previewItem, initialPreview: predecoded, in: currentPopup)
+            }
+            return
+        }
+        presentPreviewWindow(item: previewItem, initialPreview: nil, in: popup)
+    }
+
+    private func presentPreviewWindow(item previewItem: ClipboardItem,
+                                      initialPreview: DecodedImage?,
+                                      in popup: HistoryPopupWindow) {
+        let perfPreview = PerfSpan.start("swift", "preview.open")
+        let popupCenter = NSPoint(x: popup.frame.midX, y: popup.frame.midY)
         let preview = PreviewWindow(
             item: previewItem,
             centerAt: popupCenter,
+            initialPreview: initialPreview,
             onPaste: { self.pasteItem(id: $0) },
             onClose: { self.closePreview() },
             onPin: { _ = self.pinPreviewedImage() },
@@ -135,12 +175,14 @@ extension HistoryPopupContent {
         preview.orderFrontRegardless()
         preview.fadeIn()
         showPreview = true
-        OnboardingGuide.shared.record(.previewed)
-        OnboardingGuide.shared.refreshSpotlight()
+        onboarding.record(.previewed)
+        onboarding.refreshSpotlight()
         perfPreview?.end()
     }
 
     func closePreview() {
+        previewOpenTask?.cancel()
+        previewOpenTask = nil
         var changed = false
         if showPreview {
             showPreview = false
@@ -154,12 +196,14 @@ extension HistoryPopupContent {
             changed = true
         }
         if changed {
-            OnboardingGuide.shared.refreshSpotlight()
+            onboarding.refreshSpotlight()
         }
     }
 
     func updatePreviewContent(item: ClipboardItem) {
         guard showPreview, let preview = popupWindow?.previewPanel else { return }
+        previewOpenTask?.cancel()
+        previewOpenTask = nil
         if case .image(_, 0, _, _, _, _, _, _, _) = item {
             closePreview()
             return
@@ -168,12 +212,40 @@ extension HistoryPopupContent {
             closePreview()
             return
         }
+        if case .image(_, let dbId, let width, let height, _, _, _, _, _) = previewItem {
+            let screen = preview.screen ?? popupWindow?.screen ?? NSScreen.main
+            let budget = ImageDecode.previewBudget(
+                width: width,
+                height: height,
+                screenSize: screen?.visibleFrame.size ?? CGSize(width: 1440, height: 900),
+                scale: screen?.backingScaleFactor ?? 2
+            )
+            if let cached = ImageDecode.cachedPreviewImage(dbId: dbId, maxPixel: budget) {
+                preview.updateContent(item: previewItem, initialPreview: cached)
+                return
+            }
+            previewOpenTask = Task { @MainActor in
+                let predecoded = await ImageDecode.predecodeImage(
+                    dbId: dbId,
+                    sourceWidth: width,
+                    sourceHeight: height,
+                    maxPixel: budget
+                )
+                guard !Task.isCancelled,
+                      showPreview,
+                      let current = popupWindow?.previewPanel,
+                      current === preview else { return }
+                previewOpenTask = nil
+                current.updateContent(item: previewItem, initialPreview: predecoded)
+            }
+            return
+        }
         preview.updateContent(item: previewItem)
     }
 
     func fullTextItem(_ item: ClipboardItem) -> ClipboardItem? {
         switch item {
-        case .text(let entryId, let timestamp, let customLabel, let label, let sourceName, let sourceBundleId, _, let displayPreview):
+        case .text(let entryId, let timestamp, let customLabel, let label, let sourceName, let sourceBundleId, _):
             let perfText = PerfSpan.start("swift", "preview.load_full_text")
             if let span = perfText { span.val = Int64(entryId) }
             defer { perfText?.end() }
@@ -184,7 +256,7 @@ extension HistoryPopupContent {
             return .text(entryId: entryId, timestamp: timestamp,
                          customLabel: customLabel,
                          label: label, sourceName: sourceName, sourceBundleId: sourceBundleId,
-                         preview: full, displayPreview: displayPreview)
+                         preview: full)
         default:
             return item
         }

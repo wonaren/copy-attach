@@ -26,7 +26,6 @@ enum PackedSnapshot {
 
         let profiling = Perf.isEnabled
         var stringNs: UInt64 = 0
-        var formatNs: UInt64 = 0
 
         for _ in 0..<count {
             guard offset <= length - rowHeaderLength else { return nil }
@@ -70,9 +69,6 @@ enum PackedSnapshot {
 
             switch entryType {
             case 0:
-                let fmtT0 = profiling ? Perf.nowNs() : 0
-                let display = ClipboardItem.formatDisplayPreview(preview)
-                if profiling { formatNs &+= Perf.nowNs() &- fmtT0 }
                 items.append(.text(
                     entryId: id,
                     timestamp: timestamp,
@@ -80,8 +76,7 @@ enum PackedSnapshot {
                     label: label,
                     sourceName: sourceName,
                     sourceBundleId: sourceBundleId,
-                    preview: preview,
-                    displayPreview: display
+                    preview: preview
                 ))
             case 1:
                 items.append(.image(
@@ -102,7 +97,6 @@ enum PackedSnapshot {
         }
         if profiling, count > 0 {
             Perf.emitSpan("swift", "snapshot.decode.strings", durNs: stringNs, val: Int64(count))
-            Perf.emitSpan("swift", "snapshot.decode.format_preview", durNs: formatNs, val: Int64(count))
         }
         return (items, favoriteIds, slotByEntryId)
     }

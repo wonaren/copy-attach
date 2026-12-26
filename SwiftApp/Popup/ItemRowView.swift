@@ -61,7 +61,7 @@ struct ItemRowView: View {
             appIcon
             VStack(alignment: .leading, spacing: 0) {
                 switch item {
-                case .text(_, _, let customLabel, _, _, _, _, let displayPreview):
+                case .text(_, _, let customLabel, _, _, _, _):
                     if isEditingRemark {
                         HStack(spacing: 4) {
                             InlineRemarkField(
@@ -88,7 +88,7 @@ struct ItemRowView: View {
                                 )
                         )
                     } else {
-                        textContent(!customLabel.isEmpty ? customLabel : displayPreview,
+                        textContent(!customLabel.isEmpty ? customLabel : item.displayPreview,
                                     color: customLabel.isEmpty ? nil : remarkAccent)
                     }
                 case .image(_, let dbId, let width, let height, _, let customLabel, _, _, _):
@@ -141,7 +141,7 @@ struct ItemRowView: View {
                     .foregroundColor(remarkAccent ?? textColor(true))
                     .frame(width: 14, alignment: .center)
                     .help("备注: \(item.customLabel)")
-                    .reduceMotionSymbol(.bounce, value: item.hasCustomLabel)
+                    .reduceMotionSymbol(.bounce(item.hasCustomLabel))
                     .transition(ReduceMotion.transition(.scale(scale: 0.9).combined(with: .opacity)))
             }
             if isFavorite {
@@ -149,7 +149,7 @@ struct ItemRowView: View {
                     .font(.system(size: 10))
                     .foregroundColor(Color(nsColor: .systemYellow))
                     .frame(width: 16, alignment: .center)
-                    .reduceMotionSymbol(.bounce, value: isFavorite)
+                    .reduceMotionSymbol(.bounce(isFavorite))
                     .transition(ReduceMotion.transition(.scale(scale: 0.9).combined(with: .opacity)))
             }
             queueToggleControl
@@ -159,7 +159,7 @@ struct ItemRowView: View {
                     .foregroundColor(Color.white)
                     .frame(minWidth: 20, alignment: .center)
                     .padding(.trailing, 6)
-                    .reduceMotionSymbol(.pulse, isActive: isDeleteModifierPressed)
+                    .reduceMotionSymbol(.pulse(isActive: isDeleteModifierPressed))
                     .transition(ReduceMotion.transition(.scale(scale: 0.9).combined(with: .opacity)))
             } else if let hint = shortcutHint {
                 shortcutBadge(hint)

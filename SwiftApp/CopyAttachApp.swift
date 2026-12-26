@@ -37,8 +37,8 @@ private func menuBarIcon() -> NSImage? {
 }
 
 struct AppMenuBarContent: View {
-    @State private var hotkeyManager = HotkeyManager.shared
-    @State private var onboarding = OnboardingGuide.shared
+    @ObservedObject private var hotkeyManager = HotkeyManager.shared
+    @ObservedObject private var onboarding = OnboardingGuide.shared
 
     var body: some View {
         Button("偏好设置") { AppDelegate.shared?.openSettings() }

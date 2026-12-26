@@ -11,26 +11,38 @@ OUTPUT_DIR="${2:-build}"
 # Read version from Cargo.toml
 VERSION=$(grep '^version = ' Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
 PLATFORM="macos"
-ARCH="$(uname -m)"
-case "$ARCH" in
-    arm64|aarch64) ARCH="arm64" ;;
-    x86_64|amd64) ARCH="x86_64" ;;
-    *) ARCH="${ARCH}" ;;
-esac
-DMG_NAME="${APP_NAME}-${VERSION}-${PLATFORM}-${ARCH}.dmg"
-DMG_PATH="${OUTPUT_DIR}/${DMG_NAME}"
-
 # Ensure the .app exists
 if [ ! -d "${APP_PATH}" ]; then
     echo "Error: ${APP_PATH} not found. Run ./build.sh first."
     exit 1
 fi
 
+ARCH=$(lipo -archs "${APP_PATH}/Contents/MacOS/CopyAttach")
+case "$ARCH" in
+    arm64|x86_64) ;;
+    *) echo "error: expected a single arm64 or x86_64 executable, got '$ARCH'" >&2; exit 1 ;;
+esac
+codesign --verify --deep --strict "$APP_PATH"
+SIGNATURE=$(codesign -dv --verbose=4 "$APP_PATH" 2>&1)
+IDENTITY=$(printf '%s\n' "$SIGNATURE" | sed -nE 's/^Authority=((Developer ID Application|Apple Development):.*)/\1/p')
+if [ -z "$IDENTITY" ] && ! grep -qx 'Signature=adhoc' <<< "$SIGNATURE"; then
+    echo "error: unrecognized signing identity for $APP_PATH" >&2
+    exit 1
+fi
+DMG_NAME="${APP_NAME}-${VERSION}-${PLATFORM}-${ARCH}.dmg"
+DMG_PATH="${OUTPUT_DIR}/${DMG_NAME}"
 echo "==> Packaging ${APP_NAME} v${VERSION} → ${DMG_PATH}"
 
 # Create temp directory for DMG contents
 DMG_TMP=$(mktemp -d -t "${APP_NAME}-dmg")
-trap 'rm -rf "${DMG_TMP}"' EXIT
+RW_DEV=""
+cleanup() {
+    if [ -n "${RW_DEV:-}" ]; then
+        hdiutil detach "${RW_DEV}" -force -quiet >/dev/null 2>&1 || true
+    fi
+    rm -rf "${DMG_TMP}"
+}
+trap cleanup EXIT
 
 STAGING_DIR="${DMG_TMP}/staging"
 mkdir -p "${STAGING_DIR}"
@@ -73,14 +85,17 @@ if [ -f "assets/icon_inner.svg" ]; then
     iconutil -c icns "${VOLUME_ICONSET}" -o "${VOLUME_ICNS}"
 
     echo "==> Setting custom volume icon…"
-    TEMP_MOUNT="/tmp/${APP_NAME}-volume"
-    rm -rf "${TEMP_MOUNT}"
+    TEMP_MOUNT="${DMG_TMP}/volume"
     mkdir -p "${TEMP_MOUNT}"
 
     # Mount with -readwrite so SetFile can write HFS+ attributes
     RW_DEV=$(hdiutil attach -readwrite -noverify -noautoopen -nobrowse \
         -mountpoint "${TEMP_MOUNT}" "${RW_DMG}" 2>/dev/null \
         | grep '/dev/disk' | grep -v 'GUID_partition' | tail -1 | awk '{print $1}')
+    if [ -z "$RW_DEV" ]; then
+        echo "error: failed to mount writable DMG" >&2
+        exit 1
+    fi
 
     cp "${VOLUME_ICNS}" "${TEMP_MOUNT}/.VolumeIcon.icns"
 
@@ -92,6 +107,7 @@ if [ -f "assets/icon_inner.svg" ]; then
     echo "  Volume icon set (SetFile -c icnC + SetFile -a C)"
 
     hdiutil detach "${RW_DEV}" > /dev/null
+    RW_DEV=""
 fi
 
 # Convert the read-write DMG to compressed read-only UDZO
@@ -99,7 +115,15 @@ echo "==> Compressing DMG…"
 hdiutil convert "${RW_DMG}" \
     -format UDZO \
     -imagekey zlib-level=9 \
-    -o "${DMG_PATH}"
+    -o "${DMG_TMP}/${DMG_NAME}"
+
+if [ -n "$IDENTITY" ]; then
+    codesign --force --sign "$IDENTITY" "${DMG_TMP}/${DMG_NAME}"
+    codesign --verify --strict "${DMG_TMP}/${DMG_NAME}"
+else
+    echo "warning: ad-hoc app, skipping DMG signing" >&2
+fi
+mv "${DMG_TMP}/${DMG_NAME}" "$DMG_PATH"
 
 echo "==> Done! DMG at: ${DMG_PATH}"
 echo "==> open \"${DMG_PATH}\""

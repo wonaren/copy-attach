@@ -1,6 +1,6 @@
 # CopyAttach
 
-macOS 15+ 剪贴板历史管理器。Rust cdylib + SQLite → Bridging Header → Swift 6 LSUIElement。Codex 和 Claude 共用此文件。
+macOS 13.3+ 剪贴板历史管理器，支持 Apple Silicon 和 Intel。Rust cdylib + SQLite → Bridging Header → Swift 6 LSUIElement。Codex 和 Claude 共用此文件。
 
 ## 开始前
 
@@ -24,5 +24,6 @@ macOS 15+ 剪贴板历史管理器。Rust cdylib + SQLite → Bridging Header �
 
 - 不写代码注释。不写静默 fallback，失败显式返回、记录或中止。
 - 保护真实历史与主用户会话。写库实测先做 SQLite 在线备份并核对行数，失败即停。只写隔离副本，使用 `COPYATTACH_DATA_DIR`，不覆盖 HOME。**所有 GUI、捕获、压测、性能与截图取证测试必须经 `npcua`（`scripts/stress/npcua_driver.py`，默认开启 PiP）全量运行在 `cua_agent` 副会话中，严禁在主用户会话弹出窗口、启停主用户 CopyAttach、读写主用户剪贴板或抢占焦点。**不得把真实剪贴板内容、数据库或未脱敏截图放进提交。
+- `ARCH=arm64` / `ARCH=x86_64` 各构建一次，每次紧接 `build/package_dmg.sh`。交叉编译前安装对应的 Rust target。Swift 两个目标都要通过 13.3 可用性检查，观察状态遵循 `docs/constraints.md` 的 ObservableObject 约定。
 - `./build.sh` 构建正式签名 App 后如需更新主用户日常运行实例，仅在用户明确要求时才退出并重启主用户 `CopyAttach.app`；一切测试实例一律在 `cua_agent` 副会话中启停。仅改规则或工具无需构建 App。
 - 功能或修复提交只提升 `Cargo.toml` 的 patch，开发版带 `-dev`，提交信息含版本。major / minor 需用户指示。CHANGELOG 面向用户。推送或发版才跑 `bash check_push.sh` 和 `docs/stress-test-plan.md` 的 P1 + P3，并核对正式签名。

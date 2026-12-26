@@ -1,23 +1,22 @@
 import AppKit
 import Foundation
 import Carbon
-import Observation
+import Combine
 
 @MainActor
-@Observable
-class HotkeyManager {
+class HotkeyManager: ObservableObject {
     static let shared = HotkeyManager()
 
     private let defaultsKey = "CustomHotkey"
 
-    var config: HotkeyConfig {
+    @Published var config: HotkeyConfig {
         didSet {
             saveConfig()
             reregisterHotkeys()
         }
     }
 
-    var isRecording: Bool = false
+    @Published var isRecording: Bool = false
 
     var onHotkeyPressed: (() -> Void)?
 

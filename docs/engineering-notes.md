@@ -166,6 +166,14 @@ NSAccessibilityEntryPointValueForAttribute → AccessibilityNode.accessibilityLa
 
 ## 弹窗 UI
 
+### macOS 13.3 兼容路径
+
+- 13.3 是 `NSHostingView.safeAreaRegions` 的最低系统。主弹窗、设置及设置子面板保留原生安全区与窗口圆角方案。吸顶日期栏的 `destinationOut` 与 `compositingGroup()` 在两个分支共用。
+- 14+ 用 `scrollPosition(id:)`、焦点容器和七个 `onKeyPress`。13 用 `ScrollViewReader`，上移沿用上一行或日期栏锚点，下移对齐选中行底部。顶部锚点滚动后再排入下一轮切换，空列表也要能切走。旧版兼容修饰器显式保存上一值，供 `newValue < oldValue` 判断方向。
+- 13 的 `PopupHostingView` 在当前 key 窗口转发按键。搜索框保留空格和提交，非空文本保留左右移动。行内编辑和输入法组合态不应触发列表操作。Esc 顺序为备注、队列、大预览、主弹窗。钉图用主运行循环 common 模式的 60 Hz Timer，14+ 继续使用 display link。符号效果只在 14+ 且允许动画时启用。
+- 从 Observation 迁移到 Combine 后，父视图订阅后端、队列、引导和更新徽标，列表行读取值和缩略图缓存。槽位拨盘由父视图更新绑定集合。迷你预览订阅窗口持有的 `MiniPreviewState`，图片悬停与关闭效果分别观察 `PreviewHoverState` 和 `PreviewDismissState`。队列 HUD 和批量 HUD 分别观察自身进度及提示。
+- 关闭态 Perf 使用桥接头 C11 无锁字节原子与 relaxed 读写。存储放在内联函数内，避免 Swift 交叉链接出现未定义的文件级静态符号。类型检查后仍需链接两个目标并运行 G8。
+
 - **文本悬停气泡（0.110.6）**：mini 文本直接渲染快照里的 `preview`（≤256 标量），不读 DB；点开大预览时才 `fullTextItem` 读一次全文（与 Space 同一条路径）。mini 高度用 `NSString.boundingRect` 在 12pt 下测量后 cap 到 6 行，宽度固定 320pt。大预览的 `NSTextView` 子类 `PreviewTextView` 只在 `onTap` 非空（气泡路径）时 `isSelectable=false` 并在 mouseUp 关闭；键盘 Space 打开的预览 `onTap == nil`，保持原有可选词行为，避免回归。
 - **悬停角标必须放 `.overlay`，不能作为 ZStack 子视图**：角标是两枚 20pt 的固定尺寸图形，原来的 `VStack { 角标; Spacer; 角标 }.padding(8)` 最小高度 2×20+16=56pt；它一旦和内容同处一个 ZStack，就会把短文本 mini 气泡（如 `/Applications/PommeToys.app`，窗口 39pt）撑到 56pt，内容居中溢出后被窗口裁掉上下 3pt 衬边，表现为「上/下边框消失、左右仍是 3pt」的变形。改为外层 `.overlay` + 两枚角标各自 `frame(maxWidth/maxHeight: .infinity, alignment: .topLeading/.bottomTrailing)` 后，角标不再参与布局，实测四边衬边恢复均匀。
 - **mini 的悬停提示不能依赖 SwiftUI `.onHover`（0.110.7）**：mini 是非激活 NSPanel，SwiftUI `.onHover` 的 tracking area 不激活，`isHoveringBubble` 恒为 false；旧版常驻左下角提示因此从未真正响应悬停。现由 `PreviewHostingView` 的 `.activeAlways` NSTrackingArea 驱动 `PreviewHoverState`（与 mini 保持展开用的是同一个回调）。图片 mini 若继续用 `ZoomableImageNSView`（NSViewRepresentable），SwiftUI 覆盖层会被 AppKit 视图盖住，所以 mini 改用纯 SwiftUI `Image`，大预览仍用缩放视图。提示为左上/右下两个 20pt 直角标记（白色线芯 + 黑色外描边，圆角端点，无文字），仅悬停时淡入。
@@ -177,7 +185,7 @@ NSAccessibilityEntryPointValueForAttribute → AccessibilityNode.accessibilityLa
 - **开启（对齐 Spotlight）**：窗口 alpha 淡入 0.2s easeOut，`show()` 在 `orderFrontRegardless()` 后同步执行——刻意不放进 `DispatchQueue.main.async`（async 实测排在 SwiftUI 首帧渲染之后，启动死区 ~40-90ms）；内容初始缩放 1.04→1.0（`setContentScale`，`CASpringAnimation`，不走 SwiftUI `scaleEffect`）。**淡入看门狗**：若窗口首帧事务未提交时动画被静默丢弃，弹窗会以 alpha 0 常驻屏幕（可稳定复现）——`show()` 在 `fadeInDuration + 0.1s` 后校验 `isVisible && closeGuaranteeTimer == nil && alphaValue < 0.5`，命中则 snap 到可见；焦点延迟 `openDuration + 0.05`。
 - **关闭**：普通失焦/点击外部走 `closeWithAnimation()`（popup 0.12s fade 与 preview 0.1s fade 独立并行，另有 `.common` + `.eventTracking` 双模式 Timer 0.4s 保证关闭必然执行——CA completion 在事件跟踪模式下不可靠）；拖拽后自动关闭走直接 `close()`。
 - **选中高亮**：`matchedGeometryEffect(id: "itemSelectionHighlight")` 在行间滑动；hover 静态填充；删除模式（⌃⌫）高亮变红。
-- **行文本 = 有界 preview 的 head……tail**：Rust `bounded_preview` 已把长文本折成 `前 180 标量……后 74 标量`（`PREVIEW_SCALARS=256`），Swift `ClipboardItem.formatDisplayPreview` 再按视觉宽度切成 `25……25`。**折叠必须遍历整段 preview**：0.100.8 为省分配加的 `collapsed.count >= 60 { break }` 会在切分之前砍掉尾部窗口，导致行尾显示的其实是头部中段（"首尾字符"退化成"首部中段"）。行内分配本身有界（preview ≤256 标量，且每次快照解码只算一次），所以提前退出换不来任何可测收益；空白分隔符延迟到下一个可见字符才落地（`pendingSeparator`），否则复制来的源文件几乎都以换行结尾，尾窗口会被一个 `⏎` 吃掉 2 个视觉宽度；预览面板传全文的那次调用已改为沿用列表的 displayPreview（面板只渲染 `item.preview` 全文，从不读该字段）。
+- **行文本 = 有界 preview 的 head……tail**：Rust `bounded_preview` 已把长文本折成 `前 180 标量……后 74 标量`（`PREVIEW_SCALARS=256`），Swift `ClipboardItem.formatDisplayPreview` 再按视觉宽度切成 `25……25`。**折叠必须遍历整段 preview**：0.100.8 为省分配加的 `collapsed.count >= 60 { break }` 会在切分之前砍掉尾部窗口，导致行尾显示的其实是头部中段（"首尾字符"退化成"首部中段"）。行内分配本身有界（preview ≤256 标量，显示行时才格式化，整库快照不预计算），所以提前退出换不来任何可测收益；空白分隔符延迟到下一个可见字符才落地（`pendingSeparator`），否则复制来的源文件几乎都以换行结尾，尾窗口会被一个 `⏎` 吃掉 2 个视觉宽度；预览面板只渲染 `item.preview` 全文，不读取列表的 displayPreview。
 - **Escape 三层拦截**：SwiftUI `.onKeyPress(.escape)` → PopupHostingView NSEvent local monitor（NSTextView 第一响应者时）→ Notification 转发。优先关预览，否则关弹窗。
 - FocusState 双管理：isSearchFocused（selectedIndex=0）和 isContainerFocused（selectedIndex>0），解决 TextField focus 接管后 onKeyPress 失效。**`selectedIndex` 的 `@State` 初值必须是最终值**（`items.isEmpty ? 0 : 1`）：写死 0 会让 `onAppear` 重置前先按「搜索栏选中」绘制几帧，实测呼出动画里搜索框蓝色 2pt 描边闪现一帧（243 个强调色像素），随后才消失。
 
@@ -312,6 +320,8 @@ COPYATTACH_LICENSE_PUBLIC_KEY='<production Ed25519 public key>' \
 钥匙串条目（Lease + 设备密钥，svce=`com.example.copyattach.licensing`）按创建应用的代码签名授权。**必须用正式签名身份构建**：ad-hoc 签名的 cdhash 每次构建都变，导致每次重开 App 都弹钥匙串授权（可能弹两次）。用正式身份后首次启动点一次「始终允许」即永久免弹。`build.sh` 自动用 `security find-identity -v -p codesigning` 并按 `Developer ID Application|Apple Development` 过滤取第一个匹配身份（与 CI 同一套规则），找不到可用身份时仅可新建或替换 ad-hoc 产物，已有正式签名包会保留。
 
 ### GitHub Actions 分发
+
+`rustup target add aarch64-apple-darwin x86_64-apple-darwin` 后，在同一台 Apple 芯片 Mac 上分别用 `ARCH=arm64 ./build.sh` 和 `ARCH=x86_64 ./build.sh`，每次构建后立即执行 `build/package_dmg.sh`。Cargo 产物在 `target/<triple>/release/`，`Publish.swift` 在宿主运行。版本、架构、最低系统分别从 Cargo、Mach-O、构建常量取得。CI 按架构隔离缓存和 artifact，汇总两份公证 DMG 后一次上传，蓝奏云逐份压缩。Rosetta 下按运行二进制的编译架构选择 Intel 包。
 
 CI（`.github/workflows/build.yml`）已修复的关键坑：
 
@@ -700,7 +710,7 @@ vmmap -summary $(pgrep -f 'CopyAttach.app/Contents/MacOS/CopyAttach') | head -16
 ```
 SwiftApp/（共 75 个 .swift 文件）
   ├── CopyAttachApp.swift              ← @main, MenuBarExtra, 单实例守卫
-  ├── ClipboardBackend.swift           ← Rust FFI 封装，@Observable，快照/历史变更等待器
+  ├── ClipboardBackend.swift           ← Rust FFI 封装，ObservableObject，快照/历史变更等待器
   ├── HotkeyManager.swift              ← Carbon + NSEvent 双注册，录制模式
   ├── ColorTheme.swift                 ← 深色/浅色颜色体系
   ├── App/AppDelegate.swift            ← 生命周期, 弹窗(500×720)/设置窗(窗口 520×712、内容 520×680)管理, 启动时 dup2 stderr → 日志
@@ -764,3 +774,7 @@ SwiftApp/（共 75 个 .swift 文件）
 - **环境变量一览**：`COPYATTACH_DATA_DIR`（数据目录覆盖）、`COPYATTACH_PERF`（启用 `__CA_PERF__` 性能埋点）、`COPYATTACH_SUPPORT_DIR`（`videos/demo.sh` 隔离演示库换位路径）。
 - **初始化 FFI** 为 `clipboard_init_with_threshold_and_favorites`（`src/ffi/init.rs`，不存在 `clipboard_init`）。
 - **单实例守卫**：启动第二个 GUI 实例会被直接 `exit(0)` 并激活已有实例（日志出现 `Another CopyAttach instance … is running`），测试隔离实例前需先退出已有进程或只跑 Rust 测试二进制。
+### 捕获读取竞态（0.115.2，2026-12-26）
+
+- `data_suite.sh` 的 50 条节奏捕获（0.7s 间隔）在 `npcua` 副会话里稳定偶发漏条（45–49/50）。诊断埋点证实丢失的那条都出现了 `diag.observed` 后 1ms 内 `diag.notext`：`pbcopy` 分步写入剪贴板，changeCount 先增加、字符串数据尚未就绪，`arboard::get_text()` 返回 `ContentNotAvailable`，旧实现直接丢弃已观察到的变化且不回滚 changeCount，条目永久漏记。
+- 修复：文本读取为空时原地短重试（3 × 10ms）后再判定空；`pending_final` 期间保持 15ms 快速轮询直到 quiet 到期（`test_pending_final_keeps_fast_poll_until_quiet`）。`data_suite.sh` 连续 3 轮 50/50 通过（修复前 4 轮失败率 100%）。

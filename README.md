@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-15.0%2B-000000?style=flat&logo=apple&logoColor=white" alt="macOS 15.0+">
+  <img src="https://img.shields.io/badge/macOS-13.3%2B-000000?style=flat&logo=apple&logoColor=white" alt="macOS 13.3+ (Apple Silicon &amp; Intel)">
   <img src="https://img.shields.io/badge/Swift-6%2B-f05138?style=flat&logo=swift&logoColor=white" alt="Swift 6+">
   <img src="https://img.shields.io/badge/Rust-1.75%2B-dea584?style=flat&logo=rust&logoColor=white" alt="Rust 1.75+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-3da639?style=flat" alt="License GPLv3"></a>
@@ -24,6 +24,8 @@
 CopyAttach 是一款专为 macOS 设计的极轻量、高效、自由开源剪贴板管理器。它在后台默默记录你复制的一切——文本、代码、链接、图片，通过全局快捷键让你在任何应用中极速检索、预览与盲打粘贴。
 
 自 **v0.108.0** 起，CopyAttach 全面转为**完全免费与开源**，代码遵循 **GNU General Public License v3.0 (GPLv3)**。从渲染帧率到磁盘写入，从原子内存回收（madvise）到功耗治理，每个环节都经过严苛打磨，坚守**纯本地离线、零数据上传、零后台遥测**的极客精神。
+
+支持 **macOS 13.3+ (Apple Silicon & Intel)**。手动下载时，Apple 芯片选文件名含 `arm64` 的安装包，Intel 芯片选 `x86_64`。应用内更新会自动选择匹配的版本。
 
 ## 安装 <img src="https://cdn.simpleicons.org/homebrew/FBB040" height="24" alt="Homebrew">
 
@@ -157,7 +159,7 @@ brew install --cask wonaren/tap/copyattach
 ## 构建与运行
 
 ### 环境要求
-- **macOS 15.0+（Sequoia）**
+- **macOS 13.3+ (Apple Silicon & Intel)**
 - **Xcode 16+**（含 macOS SDK 15.0+）
 - **Rust 1.75+**
 
@@ -176,7 +178,15 @@ cargo build --release
 cargo test
 ```
 
-产物将输出至根目录下的 `CopyAttach.app`，直接执行 `open "CopyAttach.app"` 即可运行体验。
+默认构建当前架构。用以下命令生成两份独立的 DMG，每次打包读取根目录 `CopyAttach.app` 的实际架构。Apple 芯片上按此顺序构建，最后保留原生版本。
+
+```bash
+rustup target add x86_64-apple-darwin aarch64-apple-darwin
+ARCH=x86_64 ./build.sh && build/package_dmg.sh
+ARCH=arm64 ./build.sh && build/package_dmg.sh
+```
+
+DMG 位于 `build/`。退出已有实例后，执行 `open "CopyAttach.app"` 启动最后构建的版本。
 
 ## 免费与开源
 

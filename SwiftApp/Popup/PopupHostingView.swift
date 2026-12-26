@@ -28,6 +28,10 @@ struct PopupContextMenuRequest {
     let windowPoint: NSPoint
 }
 
+enum PopupKey: Equatable {
+    case up, down, enter(shift: Bool), escape, space, left, right
+}
+
 class PopupHostingView: NSHostingView<AnyView> {
     private let windowDragBorder: CGFloat = 3
 
@@ -47,6 +51,7 @@ class PopupHostingView: NSHostingView<AnyView> {
 
     private var arrowMonitor: Any?
     private var escapeMonitor: Any?
+    var onVenturaKey: ((PopupKey) -> Bool)?
 
     private var isMenuTracking = false
     private var menuTrackingObservers: [NSObjectProtocol] = []
@@ -66,7 +71,7 @@ class PopupHostingView: NSHostingView<AnyView> {
         if window != nil {
             window?.makeFirstResponder(self)
             refreshCommandSidesFromSession()
-            installArrowMonitor()
+            if #available(macOS 14.0, *) { installArrowMonitor() }
             installEscapeMonitor()
             installMenuTrackingObservers()
             installSwipeMonitor()
@@ -136,17 +141,38 @@ class PopupHostingView: NSHostingView<AnyView> {
     private func installEscapeMonitor() {
         removeEscapeMonitor()
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == 53,
-                  let self = self,
+            guard let self,
                   self.window?.isKeyWindow == true,
                   !self.isMenuTracking else { return event }
 
-            if let textView = self.window?.firstResponder as? NSTextView, textView.hasMarkedText() {
-                return event
+            let editor = self.window?.firstResponder as? NSTextView
+            guard editor?.hasMarkedText() != true else { return event }
+            if #unavailable(macOS 14.0) {
+                guard event.window === self.window else { return event }
+                return self.routeVenturaKey(event, editor: editor) ? nil : event
             }
-
+            guard event.keyCode == 53 else { return event }
             NotificationCenter.default.post(name: escapeKeyNotification, object: nil)
             return nil
+        }
+    }
+
+    private func routeVenturaKey(_ event: NSEvent, editor: NSTextView?) -> Bool {
+        guard let onVenturaKey else { return false }
+        if event.keyCode == 53 { return onVenturaKey(.escape) }
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        let editing = editor?.isEditable == true
+        switch event.keyCode {
+        case 126: return onVenturaKey(.up)
+        case 125: return onVenturaKey(.down)
+        case 36, 76:
+            guard !editing else { return false }
+            return event.isARepeat || onVenturaKey(.enter(shift: event.modifierFlags.contains(.shift)))
+        case 49: return !editing && onVenturaKey(.space)
+        case 123, 124:
+            guard !editing || editor?.string.isEmpty == true else { return false }
+            return onVenturaKey(event.keyCode == 123 ? .left : .right)
+        default: return false
         }
     }
 

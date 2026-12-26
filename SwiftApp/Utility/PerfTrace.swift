@@ -1,6 +1,5 @@
 import Foundation
 import Darwin
-import Synchronization
 
 enum Perf {
     static let magic = "__CA_PERF__"
@@ -8,8 +7,6 @@ enum Perf {
 
     private static let logPath = "/tmp/copyattach_debug.log"
     private static let logURL = URL(fileURLWithPath: logPath)
-
-    private static let enabledFlag = Atomic<UInt8>(0)
 
     private static func resolveEnabled() -> Bool {
         if let explicit = UserDefaults.standard.object(forKey: "PerfTracing") as? Bool {
@@ -22,12 +19,12 @@ enum Perf {
     @discardableResult
     static func refreshEnabled() -> Bool {
         let on = resolveEnabled()
-        enabledFlag.store(on ? 1 : 0, ordering: .relaxed)
+        ca_perf_flag_store(on ? 1 : 0)
         return on
     }
 
     @inline(__always)
-    static var isEnabled: Bool { enabledFlag.load(ordering: .relaxed) == 1 }
+    static var isEnabled: Bool { ca_perf_flag_load() == 1 }
 
     @discardableResult
     static func bootstrap() -> Bool {
@@ -134,9 +131,9 @@ enum Perf {
     }
 
     static func measureDisabledStartCostNs(iterations: Int) -> Int64 {
-        let saved = enabledFlag.load(ordering: .relaxed)
-        enabledFlag.store(0, ordering: .relaxed)
-        defer { enabledFlag.store(saved, ordering: .relaxed) }
+        let saved = ca_perf_flag_load()
+        ca_perf_flag_store(0)
+        defer { ca_perf_flag_store(saved) }
 
         var sink = 0
         let t0 = nowNs()
