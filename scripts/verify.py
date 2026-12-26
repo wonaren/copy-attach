@@ -263,7 +263,7 @@ def run_steps(folder, state, suites):
             lines = log.read_text(errors="replace").splitlines()
             panic = next((i for i, line in enumerate(lines) if "panicked at" in line), None)
             if panic is not None:
-                for line in lines[panic:panic + 3]:
+                for line in lines[max(0, panic - 12):panic + 3]:
                     print(line)
                 print("...")
             subprocess.run(["tail", "-n", "15", str(log)])
