@@ -1,9 +1,17 @@
+pub(crate) fn png_encode_capacity(height: u32, rgba_len: usize) -> Option<usize> {
+    rgba_len
+        .checked_add(height as usize)?
+        .checked_add(rgba_len / 1024)?
+        .checked_add(1024)
+}
+
 pub(crate) fn encode_png_into(width: u32, height: u32, rgba_bytes: &[u8], output: &mut Vec<u8>) -> Option<()> {
     use image::{ImageBuffer, Rgba};
     let img = ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(width, height, rgba_bytes)?;
     output.clear();
-    if output.capacity() < rgba_bytes.len() {
-        let fresh: Vec<u8> = Vec::with_capacity(rgba_bytes.len());
+    let needed = png_encode_capacity(height, rgba_bytes.len())?;
+    if output.capacity() < needed {
+        let fresh: Vec<u8> = Vec::with_capacity(needed);
         if !crate::backend::claim_pages(fresh.as_ptr(), fresh.capacity()) {
             crate::error_log!("CopyAttach: encode scratch cap={} could not be claimed", fresh.capacity());
             return None;
@@ -11,7 +19,18 @@ pub(crate) fn encode_png_into(width: u32, height: u32, rgba_bytes: &[u8], output
         let old = std::mem::replace(output, fresh);
         crate::backend::mark_pages_reusable(old.as_ptr(), old.capacity());
     }
-    img.write_to(&mut std::io::Cursor::new(output), image::ImageFormat::Png).ok()?;
+    let claimed_capacity = output.capacity();
+    img.write_to(&mut std::io::Cursor::new(&mut *output), image::ImageFormat::Png).ok()?;
+    if output.capacity() != claimed_capacity {
+        let mut rehomed: Vec<u8> = Vec::with_capacity(output.len());
+        if !crate::backend::claim_pages(rehomed.as_ptr(), rehomed.capacity()) {
+            crate::error_log!("CopyAttach: encode output cap={} could not be claimed", rehomed.capacity());
+            return None;
+        }
+        rehomed.extend_from_slice(output);
+        let grown = std::mem::replace(output, rehomed);
+        crate::backend::mark_pages_reusable(grown.as_ptr(), grown.capacity());
+    }
     Some(())
 }
 

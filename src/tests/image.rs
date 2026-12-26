@@ -19,6 +19,30 @@ fn test_encode_png_into_reuses_buffer() {
 }
 
 #[test]
+fn test_encode_png_into_reserves_room_for_png_overhead() {
+    let mut seed: u32 = 0x1234_5678;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 24) as u8
+    };
+    for &(w, h) in &[(37u32, 23u32), (300, 180), (1920, 1080), (600, 3000)] {
+        let rgba: Vec<u8> = (0..(w as usize * h as usize * 4)).map(|_| next()).collect();
+        let png = encode_png(w, h, &rgba).expect("encode should succeed");
+        assert!(png.len() > rgba.len(), "incompressible RGBA expands once PNG framing is added");
+        let needed = crate::image::png_encode_capacity(h, rgba.len()).expect("capacity bound");
+        assert!(png.len() <= needed, "PNG output must fit the reserved bound for {w}x{h}");
+        assert_eq!(png.capacity(), needed, "encode_png must allocate once with the bound for {w}x{h}");
+
+        let mut out = Vec::with_capacity(needed);
+        let ptr = out.as_ptr();
+        assert!(encode_png_into(w, h, &rgba, &mut out).is_some());
+        assert_eq!(out.as_ptr(), ptr, "encoding into a sized buffer must not reallocate for {w}x{h}");
+        assert_eq!(out.capacity(), needed);
+        assert_eq!(out, png);
+    }
+}
+
+#[test]
 fn test_encode_decode_png() {
     let rgba = make_test_image_rgba(16, 16, 100);
     let png = encode_png(16, 16, &rgba).expect("encode should succeed");
@@ -299,13 +323,15 @@ fn test_streaming_hash_and_thumbnail_match_full_decode() {
     ];
     for &(w, h) in cases {
         let rgba: Vec<u8> = (0..(w as usize * h as usize * 4)).map(|_| next()).collect();
-        let png = crate::image::encode_png(w, h, &rgba).unwrap();
+        let png = crate::image::encode_png(w, h, &rgba)
+            .unwrap_or_else(|| panic!("encode_png returned None for {w}x{h}"));
         let streamed = crate::image::hash_and_thumbnail_streaming(&png)
             .unwrap_or_else(|| panic!("streaming failed for {w}x{h}"));
         assert_eq!(streamed.width, w);
         assert_eq!(streamed.height, h);
         assert_eq!(streamed.hash, crate::image::image_hash(&rgba, w, h), "hash mismatch for {w}x{h}");
-        let (thumb_ref, tw, th) = crate::image::create_thumbnail_fast(w, h, &rgba).unwrap();
+        let (thumb_ref, tw, th) = crate::image::create_thumbnail_fast(w, h, &rgba)
+            .unwrap_or_else(|| panic!("create_thumbnail_fast returned None for {w}x{h}"));
         assert_eq!((streamed.thumb_w, streamed.thumb_h), (tw, th), "thumb dims for {w}x{h}");
         assert_eq!(streamed.thumb_png, thumb_ref, "thumb bytes for {w}x{h}");
     }

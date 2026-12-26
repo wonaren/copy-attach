@@ -260,6 +260,12 @@ def run_steps(folder, state, suites):
                                "seconds": elapsed, "exit": result.returncode}
         if result.returncode:
             print(f"FAIL · {log}", flush=True)
+            lines = log.read_text(errors="replace").splitlines()
+            panic = next((i for i, line in enumerate(lines) if "panicked at" in line), None)
+            if panic is not None:
+                for line in lines[panic:panic + 3]:
+                    print(line)
+                print("...")
             subprocess.run(["tail", "-n", "15", str(log)])
             raise ValueError(f"{key} 失败，后续步骤未运行")
         if key == "e0-build":

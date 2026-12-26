@@ -774,7 +774,13 @@ SwiftApp/（共 75 个 .swift 文件）
 - **环境变量一览**：`COPYATTACH_DATA_DIR`（数据目录覆盖）、`COPYATTACH_PERF`（启用 `__CA_PERF__` 性能埋点）、`COPYATTACH_SUPPORT_DIR`（`videos/demo.sh` 隔离演示库换位路径）。
 - **初始化 FFI** 为 `clipboard_init_with_threshold_and_favorites`（`src/ffi/init.rs`，不存在 `clipboard_init`）。
 - **单实例守卫**：启动第二个 GUI 实例会被直接 `exit(0)` 并激活已有实例（日志出现 `Another CopyAttach instance … is running`），测试隔离实例前需先退出已有进程或只跑 Rust 测试二进制。
+
 ### 捕获读取竞态（0.115.2，2026-12-26）
 
 - `data_suite.sh` 的 50 条节奏捕获（0.7s 间隔）在 `npcua` 副会话里稳定偶发漏条（45–49/50）。诊断埋点证实丢失的那条都出现了 `diag.observed` 后 1ms 内 `diag.notext`：`pbcopy` 分步写入剪贴板，changeCount 先增加、字符串数据尚未就绪，`arboard::get_text()` 返回 `ContentNotAvailable`，旧实现直接丢弃已观察到的变化且不回滚 changeCount，条目永久漏记。
 - 修复：文本读取为空时原地短重试（3 × 10ms）后再判定空；`pending_final` 期间保持 15ms 快速轮询直到 quiet 到期（`test_pending_final_keeps_fast_poll_until_quiet`）。`data_suite.sh` 连续 3 轮 50/50 通过（修复前 4 轮失败率 100%）。
+
+### PNG 编码输出预分配（0.115.2，2026-12-26）
+
+- CI `cargo test` 在 `test_streaming_hash_and_thumbnail_match_full_decode` 偶发失败：回溯帧 6/7/8 指向测试闭包，与 `Option::unwrap()` 在测试体返回 None 的帧序一致 —— `encode_png` 或 `create_thumbnail_fast` 的 `claim_pages` 被拒。实测各用例 PNG 输出总比原始 RGBA 大（+91…+3613 字节），`encode_png_into` 却只按 `rgba_bytes.len()` 预分配，`write_to` 每次都会触发 Vec 倍增 realloc，违反「大缓冲禁止 realloc 增长」契约：在 macOS 26 CI 上生成多 vm_map entry 块，后续 `claim_pages` 报 EINVAL 返回 None（Phase 2 编码失败还会移除待落库图片条目）。
+- 修复：`png_encode_capacity` 按 `raw + height + raw/1024 + 1024` 预留上界，编码后若仍增长则换入新的已认领缓冲；新增 `test_encode_png_into_reserves_room_for_png_overhead` 断言容量等于上界且缓冲指针不移动。
