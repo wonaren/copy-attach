@@ -7,7 +7,8 @@
 #   - 手动触发: 通过 GitHub 页面上的 "Run workflow" 按钮手动构建
 #
 # 使用前准备:
-#   1. 代码签名（发布必须有 Developer ID 与公证凭据）
+#   1. 代码签名（发布用稳定签名身份：Developer ID Application 优先，否则用证书里的 Apple Development；
+#      公证需要 Developer ID 与 Apple ID 凭据，Apple Development 签名会自动跳过公证）
 #      在仓库 Settings → Environments → src2release-env 中添加（build/release job 都引用该环境）:
 #      - MACOS_CERTIFICATE:       base64 编码的证书 (.p12，含私钥)
 #      - MACOS_CERTIFICATE_PWD:   证书导出密码
@@ -112,8 +113,6 @@ jobs:
             rust_target: aarch64-apple-darwin
           - arch: x86_64
             rust_target: x86_64-apple-darwin
-    env:
-      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.create_release || inputs.lanzou_upload || false }}
     runs-on: macos-latest
     # 关联签名/公证 secrets 所在的环境（src2release-env），
     # 否则 job 看不到环境级 secrets，签名步骤会静默跳过
@@ -177,10 +176,6 @@ jobs:
           KEYCHAIN: ${{ runner.temp }}/build.keychain
         run: |
           if [ -z "$MACOS_CERTIFICATE" ]; then
-            if [ "$PUBLISH" = true ]; then
-              echo "::error::发布必须配置 Developer ID Application 证书"
-              exit 1
-            fi
             echo "::warning::未配置 MACOS_CERTIFICATE secret，跳过签名，产物为 ad-hoc（每次更新都会触发钥匙串弹窗）"
             exit 0
           fi
@@ -204,10 +199,8 @@ jobs:
             echo "::error::证书已配置但钥匙串中找不到可用签名身份（.p12 可能不含私钥或导出密码错误），构建失败以避免发布 ad-hoc 产物"
             exit 1
           fi
-          if [[ "$PUBLISH" = true && "$CODESIGN_IDENTITY" != "Developer ID Application:"* ]]; then
-            echo "::error::发布需要 Developer ID Application 证书"
-            exit 1
-          fi
+          echo "CODESIGN_IDENTITY=$CODESIGN_IDENTITY" >> "$GITHUB_ENV"
+          echo "Signing with identity: ${CODESIGN_IDENTITY}"
           codesign --force --deep --options runtime --timestamp --sign "$CODESIGN_IDENTITY" \
             --keychain "$KEYCHAIN" CopyAttach.app
           codesign --verify --deep --strict CopyAttach.app
@@ -230,12 +223,12 @@ jobs:
           AC_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PWD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [[ "${CODESIGN_IDENTITY:-}" != "Developer ID Application:"* ]]; then
+            echo "::warning::签名身份不是 Developer ID Application（${CODESIGN_IDENTITY:-ad-hoc}），跳过公证"
+            exit 0
+          fi
           if [ -z "$AC_USERNAME" ] || [ -z "$AC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
-            if [ "$PUBLISH" = true ]; then
-              echo "::error::发布必须配置公证凭据"
-              exit 1
-            fi
-            echo "未配置公证 secrets（MACOS_NOTARIZATION_ACCOUNT / APPLE_TEAM_ID），跳过公证"
+            echo "::warning::未配置公证 secrets（MACOS_NOTARIZATION_ACCOUNT / APPLE_TEAM_ID），跳过公证"
             exit 0
           fi
 

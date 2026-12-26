@@ -21,11 +21,11 @@
 ### 分发与签名
 
 - `build.sh` 的 `MIN_MACOS=13.3` 同时约束 Swift、Rust 和产物 plist。每个 App 只有一个架构，签名前后检查主程序和 dylib，主程序 minos 必须为 13.3，dylib 不高于它。发布辅助程序按宿主编译。打包从主程序读架构。
-- 同一版本提供两个 DMG。CI 在 `macos-latest` 交叉构建，发布需要 Developer ID、强化运行时和最终 DMG 的公证与装订。蓝奏云每个 ZIP 仅含同名 DMG。更新器按编译架构选包，缺包或包内主程序、dylib 架构不符时明确报错。
+- 同一版本提供两个 DMG。CI 在 `macos-latest` 交叉构建，发布用证书里的稳定签名身份（优先 Developer ID Application，否则 Apple Development，与历史版本一致）+ 强化运行时；仅当身份为 Developer ID 且配齐公证 secrets 时才公证并装订最终 DMG（仓库当前 `MACOS_CERTIFICATE` 是 Apple Development，发布走跳过公证的路径）。蓝奏云每个 ZIP 仅含同名 DMG。更新器按编译架构选包，缺包或包内主程序、dylib 架构不符时明确报错。
 
 - v0.108.0 起免费开源，无 License Server；商业版封存在 `archive/commercial-v0.107` 分支与 `v0.107.10-commercial-final` 标签，不要重新引入授权代码。
 - Homebrew cask 在 `wonaren/homebrew-tap`，由 Release job dispatch 触发同步。Cask 及其同步脚本须分别处理两个架构的 SHA-256。
-- CI（`.github/workflows/build.yml`）：`build` job 必须声明 `environment: src2release-env` 才读得到签名 secrets；证书配了却找不到身份必须 `exit 1`；公证作用于 `build/package_dmg.sh` 产出的最终 DMG。
+- CI（`.github/workflows/build.yml`）：`build` job 必须声明 `environment: src2release-env` 才读得到签名 secrets；证书配了却找不到身份必须 `exit 1`；不要把 Apple Development 身份当作发布错误（仓库 secret 就是它）；非 Developer ID 身份跳过公证，公证作用于 `build/package_dmg.sh` 产出的最终 DMG。
 - Release 直接发到 `wonaren/copy-attach`；应用内更新与 README 链接都指向它，资产路径 `releases/download/v<version>/CopyAttach-<version>-macos-<arch>.dmg`。
 - 必须用正式签名身份构建（ad-hoc 的 cdhash 每次都变，影响 TCC/辅助功能授权）。`build.sh` 按 `Developer ID Application|Apple Development` 过滤取身份，不要改成「取第一个 codesigning 身份」。验证：`codesign -dv --verbose=4 CopyAttach.app | grep Authority` 必须是身份证书而非 `Signature=adhoc`。
 
