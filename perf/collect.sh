@@ -1,39 +1,29 @@
 #!/bin/bash
-# CopyAttach perf-session collector.
-#
-# Drives one measurement session against the instrumented build and prints the
-# session window the analyzer needs. Deliberately thin: it isolates a session
-# (log offset + wall-clock window), launches the app with tracing enabled, and
-# proves the trace is live before returning. It does NOT synthesize complex
-# input; the person (or CI) performing the interaction drives that, and the
-# analyzer reads whatever landed in the window.
+# CopyAttach perf-session collector (cua_agent via npcua, zero main-user interference).
 #
 # Usage:
-#   perf/collect.sh launch                 # (re)start app with tracing on
-#   perf/collect.sh quit                   # stop the app
+#   perf/collect.sh launch                 # start isolated app in cua_agent with tracing on
+#   perf/collect.sh quit                   # stop cua_agent app
 #   perf/collect.sh begin                  # print session start wall-ms
 #   perf/collect.sh analyze [start_ms]     # run the analyzer over the window
-#   perf/collect.sh toggle                 # open/close popup via the real reopen path
-#   perf/collect.sh smoke [n]              # toggle the popup n times (default 5)
+#   perf/collect.sh toggle                 # open/close popup in cua_agent via real reopen path
+#   perf/collect.sh smoke [n]              # toggle the popup n times in cua_agent (default 5)
 #
 # Environment:
-#   APP       path to the .app (default ./CopyAttach.app)
-#   LOG       trace log path (default /tmp/copyattach_debug.log)
-#
-# NOTE: launching the app writes to ~/Library/Application Support/CopyAttach,
-# so this must run with access to it (the app itself is not sandboxed; only a
-# restricted launcher would be). Never override HOME (keychain access breaks).
+#   APP                  path to the .app (default ./CopyAttach.app)
+#   LOG                  trace log path (default /tmp/copyattach_debug.log)
+#   COPYATTACH_DATA_DIR  isolated data dir under /tmp (default /tmp/copyattach-perf/data)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="${APP:-$ROOT/CopyAttach.app}"
 LOG="${LOG:-/tmp/copyattach_debug.log}"
 BIN="$APP/Contents/MacOS/CopyAttach"
+NPCUA_PY="$ROOT/scripts/stress/npcua_driver.py"
 
+npcua() { python3 "$NPCUA_PY" "$@"; }
 wall_ms() { python3 -c "import time;print(int(time.time()*1000))"; }
 
-# Wait for a self-check verdict record emitted by a SPECIFIC pid, so a stale
-# verdict from a previous session can never be mistaken for this one.
 wait_for_verdict() {
     local want_pid="$1"
     local deadline=$(( $(date +%s) + 25 ))
@@ -56,53 +46,41 @@ wait_for_verdict() {
 }
 
 cmd_launch() {
-    if pgrep -f "$BIN" >/dev/null 2>&1; then
-        echo "app already running; use quit first" >&2
-        exit 1
-    fi
     [ -x "$BIN" ] || { echo "missing binary: $BIN" >&2; exit 1; }
-    # Persist the preference and launch through launchd (`open`), never by
-    # running the binary directly: a direct child inherits the caller's sandbox,
-    # cannot write the real DB, and leaves the backend stuck in retry.
-    defaults write cc.wonaren.copyattach PerfTracing -bool true
-    open "$APP"
-    local pid="" deadline=$(( $(date +%s) + 10 ))
-    while [ "$(date +%s)" -lt "$deadline" ]; do
-        pid="$(pgrep -f "$BIN" | head -1 || true)"
-        [ -n "$pid" ] && break
-        sleep 0.1
-    done
+    local data_dir="${COPYATTACH_DATA_DIR:-/tmp/copyattach-perf/data}"
+    mkdir -p "$data_dir"
+    chmod 777 "$(dirname "$data_dir")" "$data_dir" 2>/dev/null || true
+    npcua health >/dev/null
+    local pid
+    pid="$(npcua launch --app "$APP" --data-dir "$data_dir" --perf)"
     if [ -z "$pid" ]; then
-        echo "process did not start within 10s" >&2
+        echo "process did not start in cua_agent" >&2
         exit 5
     fi
-    echo "launched pid $pid"
+    echo "launched cua_agent pid $pid (data_dir=$data_dir)"
     wait_for_verdict "$pid"
 }
 
 cmd_quit() {
-    pkill -f "$BIN" 2>/dev/null || true
-    sleep 1
-    echo "stopped"
+    npcua quit
+    echo "stopped cua_agent instance"
 }
 
 cmd_begin() { echo "$(wall_ms)"; }
 
 cmd_toggle() {
-    # Re-opening the running app fires applicationShouldHandleReopen -> the real
-    # togglePopup() path. No synthetic key events, no extra code path.
-    open "$APP"
+    npcua toggle-popup --app "$APP"
 }
 
 cmd_smoke() {
     local n="${1:-5}"
     local i=0
     while [ "$i" -lt "$n" ]; do
-        open "$APP"
+        npcua toggle-popup --app "$APP"
         sleep 1.2
         i=$((i + 1))
     done
-    echo "completed $n popup toggles"
+    echo "completed $n popup toggles in cua_agent"
 }
 
 cmd_analyze() {
@@ -118,5 +96,5 @@ case "${1:-}" in
     toggle) cmd_toggle ;;
     smoke) shift; cmd_smoke "$@" ;;
     analyze) shift; cmd_analyze "$@" ;;
-    *) sed -n "2,22p" "$0"; exit 1 ;;
+    *) sed -n "2,17p" "$0"; exit 1 ;;
 esac

@@ -14,6 +14,8 @@ while [ $# -gt 0 ]; do
         --paced) PACED="$2"; shift 2 ;;
         --smoke) SMOKE="$2"; shift 2 ;;
         --full) COUNT=10000; shift ;;
+        --pip) NPCUA_PIP=1; shift ;;
+        --no-pip) NPCUA_PIP=0; shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -23,9 +25,6 @@ trap cleanup_all EXIT INT TERM
 report_header
 RUN_START_EPOCH="$(date +%s)"
 RUN_LOG_OFFSET="$(log_size)"
-WAS_RUNNING=0
-if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
-save_clipboard_text
 
 h1 "P1: S1 数据与持久化"
 log "参数：count=$COUNT paced=$PACED burst=$CAPTURE smoke=$SMOKE threshold=$(app_threshold)"
@@ -74,10 +73,7 @@ if launch_isolated; then
 
     h1 "节奏捕获（0.7s × $PACED 条）"
     BEFORE="$(db_count "$SCRATCH_DATA/history.db")"
-    for i in $(seq 1 "$PACED"); do
-        printf 'CA-PACE-%s-%05d' "$RUN_ID" "$i" | pbcopy
-        sleep 0.7
-    done
+    agent_pbcopy_batch --prefix "CA-PACE-${RUN_ID}-" --count "$PACED" --pad 5 --interval 0.7
     PACED_LAST="$(printf 'CA-PACE-%s-%05d' "$RUN_ID" "$PACED")"
     sleep 1
     AFTER="$(db_count "$SCRATCH_DATA/history.db")"
@@ -94,10 +90,7 @@ if launch_isolated; then
     h1 "捕获风暴（50ms × $CAPTURE 条，验证 500ms 轮询合并）"
     BURST_BEFORE="$(db_count "$SCRATCH_DATA/history.db")"
     BURST_START="$(date +%s)"
-    for i in $(seq 1 "$CAPTURE"); do
-        printf 'CA-BURST-%s-%05d' "$RUN_ID" "$i" | pbcopy
-        sleep 0.05
-    done
+    agent_pbcopy_batch --prefix "CA-BURST-${RUN_ID}-" --count "$CAPTURE" --pad 5 --interval 0.05
     BURST_LAST="$(printf 'CA-BURST-%s-%05d' "$RUN_ID" "$CAPTURE")"
     sleep 2
     BURST_DURATION=$(( $(date +%s) - BURST_START ))

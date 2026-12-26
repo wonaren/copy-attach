@@ -5,8 +5,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 report_header
 h1 "P0 准备"
 
-WAS_RUNNING=0
-if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
+npcua health >>"$REPORT" 2>&1 || fail "npcua daemon 不可用或未就绪（所有测试必须在 cua_agent 副会话运行）"
 
 [ -x "$BIN" ] || fail "找不到可执行文件：$BIN"
 if [ -x "$BIN" ]; then
@@ -46,14 +45,10 @@ else
     fail "没有可用的真实库备份"
 fi
 
-if [ -n "$(app_pid)" ]; then
-    mem_checkpoint "准备前（真实实例）" "$(app_pid)"
-fi
-
 h1 "产物"
 log "运行目录：$RUN_DIR"
 log "隔离数据目录：$SCRATCH_DATA"
 log "报告：$REPORT"
-log "真实库未被修改；后续套件会临时退出真实实例并启动隔离实例，结束时自动恢复"
+log "真实库未被修改；后续套件全程在 cua_agent 副会话通过 npcua 运行，不干扰主用户实例与剪贴板"
 
 summary

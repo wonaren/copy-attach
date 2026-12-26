@@ -12,18 +12,22 @@ RUN_DIR="${RUN_DIR:-/tmp/copyattach-stress/$RUN_ID}"
 SCRATCH_DATA="$RUN_DIR/data"
 REPORT="$RUN_DIR/report.md"
 LOG="${LOG:-/tmp/copyattach_debug.log}"
+NPCUA_PY="$STRESS_ROOT/scripts/stress/npcua_driver.py"
+NPCUA_PIP="${NPCUA_PIP:-1}"
 
 FAILED=0
 ISOLATED_PID=""
-WAS_RUNNING=0
-SAVED_CLIPBOARD=""
+PIP_PID=""
 
 mkdir -p "$RUN_DIR" "$SCRATCH_DATA"
+chmod 777 "$RUN_DIR" "$SCRATCH_DATA" 2>/dev/null || true
 
 log()  { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$REPORT"; }
 h1()   { printf '\n=== %s ===\n\n' "$*" | tee -a "$REPORT"; }
 warn() { printf '[%s] WARN: %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$REPORT"; }
 fail() { printf '[%s] FAIL: %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$REPORT"; FAILED=1; }
+
+npcua() { python3 "$NPCUA_PY" "$@"; }
 
 summary() {
     echo
@@ -51,47 +55,22 @@ report_header() {
     } > "$REPORT"
 }
 
-app_pid() {
-    pgrep -f 'CopyAttach.app/Contents/MacOS/CopyAttach' | head -1 || true
-}
-
-quit_app() {
-    local pid
-    pid="$(app_pid)"
-    [ -n "$pid" ] || return 0
-    kill -TERM "$pid" 2>/dev/null || true
-    local deadline=$((SECONDS + 8))
-    while [ "$SECONDS" -lt "$deadline" ]; do
-        kill -0 "$pid" 2>/dev/null || return 0
-        sleep 0.1
-    done
-    kill -KILL "$pid" 2>/dev/null || true
-}
-
-relaunch_real() {
-    [ "$WAS_RUNNING" -eq 1 ] || return 0
-    open "$APP"
+ensure_npcua_ready() {
+    npcua health >>"$REPORT" 2>&1 || { fail "npcua daemon 不可用或未就绪（所有测试必须在 cua_agent 副会话运行）"; return 1; }
+    if [ "${NPCUA_PIP:-1}" = "1" ] && [ -z "${PIP_PID:-}" ]; then
+        PIP_PID="$(npcua start-pip --run-dir "$RUN_DIR/pip")" || { fail "npcua-pip 启动失败"; return 1; }
+        log "npcua-pip 已启动（pid=${PIP_PID}）"
+    fi
 }
 
 cleanup_all() {
     if [ -n "${ISOLATED_PID:-}" ]; then
-        kill -TERM "$ISOLATED_PID" 2>/dev/null || true
-        local deadline=$((SECONDS + 5))
-        while [ "$SECONDS" -lt "$deadline" ] && kill -0 "$ISOLATED_PID" 2>/dev/null; do
-            sleep 0.1
-        done
-        kill -KILL "$ISOLATED_PID" 2>/dev/null || true
+        npcua quit >/dev/null 2>&1 || true
+        ISOLATED_PID=""
     fi
-    if [ -n "${SAVED_CLIPBOARD:-}" ]; then
-        printf '%s' "$SAVED_CLIPBOARD" | pbcopy 2>/dev/null || true
-    fi
-    relaunch_real
-}
-
-save_clipboard_text() {
-    SAVED_CLIPBOARD="$(pbpaste 2>/dev/null || true)"
-    if [ -z "$SAVED_CLIPBOARD" ]; then
-        warn "当前剪贴板不是文本（或为空），测试结束后无法还原"
+    if [ -n "${PIP_PID:-}" ]; then
+        kill -TERM "$PIP_PID" 2>/dev/null || true
+        PIP_PID=""
     fi
 }
 
@@ -141,6 +120,7 @@ copy_db_into_scratch() {
     fi
     rm -f "$target" "$target-wal" "$target-shm" || return 1
     checked_backup "$src" "$target"
+    chmod 666 "$target" 2>/dev/null || true
 }
 
 log_size() {
@@ -160,52 +140,66 @@ wait_log_line() {
 }
 
 launch_isolated() {
-    quit_app
-    local offset
-    offset="$(log_size)"
-    COPYATTACH_DATA_DIR="$SCRATCH_DATA" COPYATTACH_PERF=1 "$BIN" >>"$LOG" 2>&1 &
-    ISOLATED_PID=$!
-    LAUNCH_LOG_OFFSET="$offset"
-    if ! wait_log_line "$offset" "Initialization complete" 30; then
-        fail "隔离实例启动超时（pid=${ISOLATED_PID}）"
+    ensure_npcua_ready || return 1
+    LAUNCH_LOG_OFFSET="$(log_size)"
+    if ! ISOLATED_PID="$(npcua launch --app "$APP" --data-dir "$SCRATCH_DATA" --perf "$@")"; then
+        fail "cua_agent 隔离实例启动失败"
+        ISOLATED_PID=""
         return 1
     fi
-    if ! kill -0 "$ISOLATED_PID" 2>/dev/null; then
-        fail "隔离实例启动后立即退出"
+    if [ -z "$ISOLATED_PID" ]; then
+        fail "cua_agent 隔离实例未返回 PID"
         return 1
     fi
-    log "隔离实例已启动：pid=${ISOLATED_PID}，数据目录=$SCRATCH_DATA"
+    log "cua_agent 隔离实例已启动：pid=${ISOLATED_PID}，数据目录=$SCRATCH_DATA"
+    sleep 1.0
 }
 
 wait_migration_if_needed() {
-    local version
-    version="$(sql_scalar "$SCRATCH_DATA/history.db" 'PRAGMA user_version;')"
-    case "$version" in
-        0|1|2|3)
-            if wait_log_line "$LAUNCH_LOG_OFFSET" "metadata migration complete" 180; then
-                log "元数据迁移完成（启动前 version=${version}）"
-            else
-                warn "元数据迁移等待超时（version=${version}）"
-            fi
-            ;;
-    esac
+    local db="$SCRATCH_DATA/history.db"
+    local deadline=$((SECONDS + 45))
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        local uv
+        uv="$(sql_scalar "$db" 'PRAGMA user_version;')"
+        if [[ "$uv" =~ ^[0-9]+$ ]] && [ "$uv" -ge 4 ]; then
+            return 0
+        fi
+        sleep 0.25
+    done
+    warn "等待元数据迁移超时（user_version=$(sql_scalar "$db" 'PRAGMA user_version;')）"
 }
 
 quit_isolated() {
     [ -n "${ISOLATED_PID:-}" ] || return 0
-    kill -TERM "$ISOLATED_PID" 2>/dev/null || true
-    local deadline=$((SECONDS + 8))
-    while [ "$SECONDS" -lt "$deadline" ] && kill -0 "$ISOLATED_PID" 2>/dev/null; do
-        sleep 0.1
-    done
-    kill -KILL "$ISOLATED_PID" 2>/dev/null || true
-    log "隔离实例已退出：pid=$ISOLATED_PID"
+    local old_pid="$ISOLATED_PID"
+    npcua quit >/dev/null 2>&1 || true
+    log "cua_agent 隔离实例已退出：pid=$old_pid"
     ISOLATED_PID=""
+}
+
+agent_pbcopy() {
+    npcua pbcopy "$1"
+}
+
+agent_pbcopy_batch() {
+    npcua pbcopy-batch "$@"
+}
+
+agent_toggle_popup() {
+    npcua toggle-popup --app "$APP"
+}
+
+agent_alive() {
+    npcua alive --pid "$1"
+}
+
+agent_kill_hard() {
+    npcua kill-hard --pid "$1"
 }
 
 vmmap_writable() {
     local pid="$1"
-    vmmap -summary "$pid" 2>/dev/null | grep -m1 'Writable regions' || echo "Writable regions: unavailable"
+    npcua vmmap --pid "$pid"
 }
 
 mem_checkpoint() {

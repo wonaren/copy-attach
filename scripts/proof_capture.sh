@@ -2,10 +2,11 @@
 set -euo pipefail
 
 if [ "${1:-}" = "" ] || [ "${2:-}" = "" ]; then
-    printf '用法：bash scripts/proof_capture.sh <proof 目录> <名字> [window_id]\n' >&2
+    printf '用法：bash scripts/proof_capture.sh <proof 目录> <名字> [--npcua|window_id]\n' >&2
     exit 2
 fi
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIR="$1"
 NAME="$2"
 WINDOW_ID="${3:-}"
@@ -18,10 +19,11 @@ if [ ! -f "$STATE" ]; then
     exit 1
 fi
 
-if [ -n "$WINDOW_ID" ]; then
-    screencapture -x -l "$WINDOW_ID" "$OUT"
+if [ -z "$WINDOW_ID" ] || [ "$WINDOW_ID" = "--npcua" ]; then
+    python3 "$SCRIPT_DIR/stress/npcua_driver.py" screenshot --out "$OUT" --format png >/dev/null
+    WINDOW_ID="npcua"
 else
-    screencapture -x "$OUT"
+    screencapture -x -l "$WINDOW_ID" "$OUT"
 fi
 
 python3 - "$STATE" "$OUT" "$WINDOW_ID" <<'PY'

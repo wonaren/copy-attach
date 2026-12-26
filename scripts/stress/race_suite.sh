@@ -13,6 +13,8 @@ while [ $# -gt 0 ]; do
         --rust-runs) RUST_RUNS="$2"; shift 2 ;;
         --db) DB="$2"; shift 2 ;;
         --skip-rust) SKIP_RUST=1; shift ;;
+        --pip) NPCUA_PIP=1; shift ;;
+        --no-pip) NPCUA_PIP=0; shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -20,9 +22,6 @@ done
 trap cleanup_all EXIT INT TERM
 report_header
 RUN_START_EPOCH="$(date +%s)"
-WAS_RUNNING=0
-if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
-save_clipboard_text
 
 backup_real_db
 if [ -z "$DB" ]; then
@@ -37,15 +36,12 @@ copy_db_into_scratch "$DB"
 launch_isolated
 wait_migration_if_needed
 for round in $(seq 1 "$ROUNDS"); do
-    for i in $(seq 1 20); do
-        printf 'CA-RACE-%s-%02d-%02d' "$RUN_ID" "$round" "$i" | pbcopy
-        sleep 0.02
-    done
-    open "$APP"
+    agent_pbcopy_batch --prefix "CA-RACE-${RUN_ID}-$(printf '%02d' "$round")-" --count 20 --pad 2 --interval 0.02
+    agent_toggle_popup
     sleep 0.35
-    open "$APP"
+    agent_toggle_popup
     sleep 0.35
-    if ! kill -0 "$ISOLATED_PID" 2>/dev/null; then
+    if ! agent_alive "$ISOLATED_PID"; then
         fail "第 $round 轮交错后隔离实例退出"
         break
     fi
@@ -59,19 +55,16 @@ copy_db_into_scratch "$DB"
 launch_isolated
 wait_migration_if_needed
 BEFORE="$(db_count "$SCRATCH_DATA/history.db")"
-for i in $(seq 1 60); do
-    printf 'CA-KILL-%s-%03d' "$RUN_ID" "$i" | pbcopy
-    sleep 0.01
-done
+agent_pbcopy_batch --prefix "CA-KILL-${RUN_ID}-" --count 60 --pad 3 --interval 0.01
 sleep 0.4
-kill -KILL "$ISOLATED_PID" 2>/dev/null || true
+agent_kill_hard "$ISOLATED_PID"
 ISOLATED_PID=""
 sleep 0.5
 launch_isolated
 wait_migration_if_needed
 AFTER="$(db_count "$SCRATCH_DATA/history.db")"
 log "kill -9 前后行数：$BEFORE → $AFTER"
-if kill -0 "$ISOLATED_PID" 2>/dev/null; then
+if agent_alive "$ISOLATED_PID"; then
     log "kill -9 后重启成功"
 else
     fail "kill -9 后无法重启"

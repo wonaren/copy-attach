@@ -15,6 +15,8 @@ while [ $# -gt 0 ]; do
         --settle) SETTLE="$2"; shift 2 ;;
         --rounds) ROUNDS="$2"; shift 2 ;;
         --premigrate) PREMIGRATE=1; shift ;;
+        --pip) NPCUA_PIP=1; shift ;;
+        --no-pip) NPCUA_PIP=0; shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -24,20 +26,14 @@ done
 trap cleanup_all EXIT INT TERM
 
 report_header
-WAS_RUNNING=0
-if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
-save_clipboard_text
 
 copy_db_into_scratch "$DB"
 log "源库：${DB}（version=$(sql_scalar "$DB" 'PRAGMA user_version;') rows=$(db_count "$DB")）"
 
 if [ "$PREMIGRATE" -eq 1 ]; then
     launch_isolated
-    if wait_log_line "$LAUNCH_LOG_OFFSET" "metadata migration complete" 120; then
-        log "预迁移完成：version=$(sql_scalar "$SCRATCH_DATA/history.db" 'PRAGMA user_version;')"
-    else
-        warn "预迁移等待超时"
-    fi
+    wait_migration_if_needed
+    log "预迁移完成：version=$(sql_scalar "$SCRATCH_DATA/history.db" 'PRAGMA user_version;')"
     quit_isolated
 fi
 

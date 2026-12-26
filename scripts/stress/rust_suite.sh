@@ -6,14 +6,10 @@ trap cleanup_all EXIT INT TERM
 
 report_header
 RUN_START_EPOCH="$(date +%s)"
-WAS_RUNNING=0
-if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
-save_clipboard_text
 
 h1 "P1: 真实路径撤销/删除批量测试"
 backup_real_db
 copy_db_into_scratch "$BACKUP_PATH"
-quit_app
 
 if COPYATTACH_DATA_DIR="$SCRATCH_DATA" cargo test --release --features stress-test --lib \
         tests::soft_delete_real:: -- --ignored --nocapture --test-threads=1 2>&1 | tee -a "$REPORT"; then

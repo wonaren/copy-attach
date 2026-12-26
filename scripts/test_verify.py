@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -175,6 +176,40 @@ BACKUP_DIR="$RUN_DIR/backups"
             self.assertNotEqual(backup("backup_real_db").returncode, 0)
             self.assertNotEqual(backup('copy_db_into_scratch "$SCRATCH_DATA/history.db"').returncode, 0)
             self.assertTrue((Path(folder) / "data/history.db").is_file())
+
+
+class NpcuaDriver(unittest.TestCase):
+    def test_window_and_element_matching_and_fail_closed_config(self):
+        sys.path.insert(0, str(ROOT / "scripts/stress"))
+        import npcua_driver as drv
+        self.assertTrue(drv.is_popup_window({"owner": "CopyAttach", "frame_logical": [485, 93, 500, 720]}))
+        self.assertFalse(drv.is_popup_window({"owner": "CopyAttach", "frame_logical": [121, 93, 1228, 720]}))
+        self.assertFalse(drv.is_popup_window({"owner": "Safari", "frame_logical": [0, 0, 500, 720]}))
+        self.assertTrue(drv.is_preview_window({"owner": "CopyAttach", "frame_logical": [121, 93, 1228, 720]}))
+        self.assertFalse(drv.is_preview_window({"owner": "CopyAttach", "frame_logical": [485, 93, 500, 720]}))
+        elems = [
+            {"id": "e1", "role": "AXTextField", "title": "", "label": "zzz"},
+            {"id": "e2", "role": "AXButton", "title": "", "label": "备份并重建"},
+        ]
+        self.assertEqual(drv.match_element(elems, "备份并重建", role="AXButton")["id"], "e2")
+        self.assertIsNone(drv.match_element(elems, "备份并重建", role="AXTextField"))
+        with tempfile.TemporaryDirectory() as folder:
+            missing = Path(folder) / "missing.json"
+            with self.assertRaises(SystemExit) as ctx:
+                drv.load_config(missing)
+            self.assertEqual(ctx.exception.code, 1)
+            empty = Path(folder) / "empty.json"
+            empty.write_text(json.dumps({"daemon": {"base_url": "http://127.0.0.1:7843", "token": ""}}))
+            with self.assertRaises(SystemExit) as ctx2:
+                drv.load_config(empty)
+            self.assertEqual(ctx2.exception.code, 1)
+        parser = drv.build_parser()
+        parsed_launch = parser.parse_args(["launch", "--app", "CopyAttach.app", "--data-dir", "/tmp/d", "--perf", "--debug-log", "--preserve-perms"])
+        self.assertTrue(parsed_launch.perf and parsed_launch.debug_log and parsed_launch.preserve_perms)
+        parsed_batch = parser.parse_args(["pbcopy-batch", "--prefix", "P-", "--count", "3", "--pad", "4", "--interval", "0.1"])
+        self.assertEqual((parsed_batch.prefix, parsed_batch.count, parsed_batch.pad), ("P-", 3, 4))
+        for required_cmd in ("health", "start-pip", "launch", "quit", "toggle-popup", "pbcopy", "pbcopy-batch", "alive", "kill-hard", "proc-stats", "vmmap", "screenshot"):
+            self.assertIn(required_cmd, drv.DISPATCH)
 
 
 if __name__ == "__main__":

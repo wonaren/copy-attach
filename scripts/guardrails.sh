@@ -94,6 +94,9 @@ if [ "${1:-}" = "--selftest" ]; then
     "selftest": Scope("E0"),
 ' "$TMP_ROOT/repo/scripts/verify.py"; run_guardrails; expect_fail G015-missing G015
     fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();old="    touch_history: bool,\n) -> c_int {\n";assert old in s;open(p,"w").write(s.replace(old,old+"    if let Ok(mut _cb) = Clipboard::new() { let _ = _cb.set_text(\"selftest\"); }\n",1))' "$TMP_ROOT/repo/src/ffi/paste.rs"; run_guardrails; expect_fail G016 G016
+    fresh; printf '\nprintf x | pbcopy\n' >> "$TMP_ROOT/repo/scripts/stress/data_suite.sh"; run_guardrails; expect_fail G018-pbcopy G018
+    fresh; printf '\nopen "$APP"\n' >> "$TMP_ROOT/repo/perf/collect.sh"; run_guardrails; expect_fail G018-open G018
+    fresh; printf '\nkillall CopyAttach\n' >> "$TMP_ROOT/repo/stress_test.sh"; run_guardrails; expect_fail G018-kill G018
     exit "$SELFTEST_FAIL"
 fi
 
@@ -420,6 +423,40 @@ if [ "$g16_rc" -eq 0 ]; then
 else
     fail "粘贴路径破坏权限顺序或自写抑制（权限检查必须早于任何剪贴板写入）："
     printf '%s\n' "$g16_out" | sed 's/^/    /'
+fi
+
+section G018 "测试脚本全量隔离在 cua_agent（禁止干扰主用户）"
+g18_hits="$(python3 - <<'PY'
+import re
+from pathlib import Path
+
+targets = sorted(Path("scripts/stress").glob("*.sh")) + sorted(Path("perf").glob("*.sh")) + [Path("stress_test.sh")]
+patterns = [
+    ("主用户剪贴板读写", re.compile(r"(?:^|[|;&\x60(]\s*)(?:pbcopy|pbpaste)\b")),
+    ("主用户直接启动 App", re.compile(r"(?:^|[|;&]\s*)open\s+[^\n]*(?:\$APP|CopyAttach\.app)")),
+    ("主用户直接执行二进制", re.compile(r"(?:^|[|;&]\s*)(?:COPYATTACH_\w+=\S+\s+)*(?:nohup\s+)?\"?\$BIN\"?\b")),
+    ("主用户杀进程或启停旧函数", re.compile(r"(?:^|[|;&]\s*)(?:killall\s+CopyAttach|pkill\b[^\n]*(?:CopyAttach|\$BIN)|quit_app\b|relaunch_real\b)")),
+    ("修改主用户 defaults", re.compile(r"(?:^|[|;&]\s*)defaults\s+write\s+cc\.wonaren\.copyattach\b")),
+]
+hits = []
+for p in targets:
+    if not p.is_file():
+        continue
+    for ln, raw in enumerate(p.read_text(errors="ignore").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        for reason, rx in patterns:
+            if rx.search(line):
+                hits.append(f"{p}:{ln}: [{reason}] {line[:120]}")
+print("\n".join(hits))
+PY
+)"
+if [ -z "$g18_hits" ]; then
+    pass "压测与性能脚本全部经 npcua 在 cua_agent 副会话运行，无主用户剪贴板/弹窗/进程干扰"
+else
+    fail "禁止在测试脚本中直接操作主用户剪贴板、启动/杀掉主用户 CopyAttach 或修改主用户 defaults（必须经 scripts/stress/npcua_driver.py 在 cua_agent 副会话执行）："
+    printf '%s\n' "$g18_hits" | sed 's/^/    /'
 fi
 
 printf '\n通过 %d，失败 %d\n' "$PASS" "$FAIL"

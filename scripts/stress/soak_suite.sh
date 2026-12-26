@@ -15,6 +15,8 @@ while [ $# -gt 0 ]; do
         --ops) OPS="$2"; shift 2 ;;
         --restart-every) RESTART_EVERY="$2"; shift 2 ;;
         --db) DB="$2"; shift 2 ;;
+        --pip) NPCUA_PIP=1; shift ;;
+        --no-pip) NPCUA_PIP=0; shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -24,9 +26,6 @@ trap cleanup_all EXIT INT TERM
 report_header
 RUN_START_EPOCH="$(date +%s)"
 RUN_LOG_OFFSET="$(log_size)"
-WAS_RUNNING=0
-if [ -n "$(app_pid)" ]; then WAS_RUNNING=1; fi
-save_clipboard_text
 
 DURATION="$(python3 -c "print(max(1, int(float('$HOURS') * 3600)))")"
 DEADLINE=$((RUN_START_EPOCH + DURATION))
@@ -56,10 +55,7 @@ mem_row() {
         echo "### $label"
         echo '```'
         echo "$line"
-        echo "threads=$(ps -o thcount= -p "$ISOLATED_PID" 2>/dev/null | tr -d ' ')"
-        echo "fds=$(lsof -p "$ISOLATED_PID" 2>/dev/null | wc -l | tr -d ' ')"
-        echo "rss=$(ps -o rss= -p "$ISOLATED_PID" 2>/dev/null | tr -d ' ')"
-        echo "cpu=$(ps -o %cpu= -p "$ISOLATED_PID" 2>/dev/null | tr -d ' ')"
+        npcua proc-stats --pid "$ISOLATED_PID"
         echo '```'
     } >> "$REPORT"
     log "内存 ${label}：$line"
@@ -73,19 +69,16 @@ NEXT_RESTART=$((RUN_START_EPOCH + RESTART_EVERY))
 
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     CYCLE=$((CYCLE + 1))
-    if ! kill -0 "$ISOLATED_PID" 2>/dev/null; then
+    if ! agent_alive "$ISOLATED_PID"; then
         fail "第 $CYCLE 轮前隔离实例已退出"
         break
     fi
 
-    for i in $(seq 1 5); do
-        printf 'CA-SOAK-%s-%05d-%02d' "$RUN_ID" "$CYCLE" "$i" | pbcopy
-        sleep 0.7
-    done
+    agent_pbcopy_batch --prefix "CA-SOAK-${RUN_ID}-$(printf '%05d' "$CYCLE")-" --count 5 --pad 2 --interval 0.7
 
     if [ "$OPS" -gt 0 ]; then
         for _ in $(seq 1 "$OPS"); do
-            open "$APP"
+            agent_toggle_popup
             sleep 1.2
         done
     fi

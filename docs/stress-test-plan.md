@@ -17,9 +17,9 @@
 
 ## 执行约定（硬约束）
 
-- 任何写库实测前先在线备份，并核对行数与当前库一致；测试结束必须换回并再次核对。
-- GUI 一律使用真实 `HOME`；不启动第二个实例；不用覆盖的 `HOME` 启动 GUI。
-- `scripts/stress/*_suite.sh` 用 `COPYATTACH_DATA_DIR=/tmp/copyattach-stress/...` 启动隔离实例：真实库只做备份、不被写入。`stress_test.sh` 的 Phase 3 会先用 `sqlite3 .backup` 备份真实库并核对行数，再把压测库 `.backup` 部署到真实 DB 路径做真实启动测量，`trap` 清理时换回并再次核对行数；`--measure-only` 不做备份与部署。
+- 任何写库实测前先在线备份，并核对行数与当前库一致；真实库只做只读备份，不被写入。
+- **全量副会话隔离**：所有压测与性能脚本（`scripts/stress/*_suite.sh`、`perf/collect.sh`、`perf/recover-test.sh`、`stress_test.sh`）统一经 `scripts/stress/npcua_driver.py` 在 `cua_agent` 副会话运行，默认开启 `npcua-pip` 实时监视窗；不退出/重启主用户 CopyAttach，不读写主用户剪贴板，不往主用户屏幕弹窗，不使用覆盖的 `HOME`。
+- 隔离数据目录统一放在 `/tmp/copyattach-stress/...` 并通过 `COPYATTACH_DATA_DIR` 传入 `cua_agent` 实例。
 - 观测动作不得改变被测对象：不做轮询式建连、不额外起进程、不在测量时打开压力面板。
 - 冷启动测量必须等待一次性元数据迁移完成（日志出现 `metadata migration complete`）后再开始；迁移期间的开合、缩略图、内存数字只作为「升级瞬时项」单独记录。实测未等迁移时缩略图 p95 345–640ms，迁移后 20.5–22.6ms。
 - 失败必须留证据：命令、日志片段、崩溃报告路径、SQL 对账结果。
@@ -105,7 +105,8 @@
 | `scripts/stress/prepare.sh` | P0：检查构建/签名、备份真实库、准备隔离副本、记录基线 |
 | `scripts/stress/data_suite.sh` | P1：真实库副本启动 + 数据集启动 + 弹窗开合 + 捕获风暴 + 不变量对账 + 崩溃扫描 |
 | `scripts/stress/rust_suite.sh` | P1：真实路径批量删除/撤销/内存断言（Rust 测试二进制，隔离库） |
-| `scripts/stress/ui_suite.sh` | P2：真实 GUI 搜索/收藏/删除/撤销/预览/队列（cua-driver，隔离实例） |
+| `scripts/stress/ui_suite.sh` | P2：真实 GUI 搜索/收藏/删除/撤销/预览/队列（`npcua` 副会话隔离实例，默认开 PiP） |
+| `scripts/stress/npcua_driver.py` | `npcua` daemon/PiP 驱动适配层（`/health`、`/observe`、`/act`、默认开启 `npcua-pip`） |
 | `scripts/stress/race_suite.sh` | P3：捕获与开合交错、kill -9 恢复、真实路径测试重复 ≥20 次 |
 | `scripts/stress/fault_suite.sh` | P4：只读库退避恢复、损坏库弹窗重建、RAM 盘写满恢复 |
 | `scripts/stress/soak_suite.sh` | P5：8 小时长跑，每小时内存/线程/fd/不变量，定时重启持久化 |
@@ -120,13 +121,13 @@ bash scripts/stress/prepare.sh
 bash scripts/stress/data_suite.sh                # 1000 条 + 200 次捕获 + 10 次开合
 bash scripts/stress/data_suite.sh --full         # 10000 条数据集
 bash scripts/stress/rust_suite.sh                # 真实路径批量删除/撤销/内存
-bash scripts/stress/ui_suite.sh --rounds 5       # GUI 交互（需 cua-driver 与辅助功能授权）
+bash scripts/stress/ui_suite.sh --rounds 5       # GUI 交互（经 npcua 副会话运行，默认开启 PiP；--no-pip 可关闭）
 bash scripts/stress/race_suite.sh                # 竞态：20 轮 + kill -9 + Rust 20 次
 bash scripts/stress/fault_suite.sh               # 故障注入（--skip-disk 跳过 RAM 盘）
-bash scripts/stress/soak_suite.sh --hours 8      # 8 小时长跑（期间真实实例保持退出）
+bash scripts/stress/soak_suite.sh --hours 8      # 8 小时长跑（全程在 cua_agent 副会话运行，默认开启 PiP）
 ```
 
-执行期间会临时退出真实实例、启动隔离实例；脚本退出时恢复真实实例与原剪贴板文本。真实库只备份、不写入。
+所有套件全程在 `cua_agent` 副会话通过 `npcua` 隔离执行，不退出主用户真实实例、不污染主用户剪贴板、不向主用户屏幕弹窗；真实库只备份、不写入。
 
 ## 执行顺序
 
@@ -146,7 +147,7 @@ bash scripts/stress/soak_suite.sh --hours 8      # 8 小时长跑（期间真实
 
 - 长跑时长：8 小时
 - 数据隔离：`COPYATTACH_DATA_DIR` 指向临时目录启动隔离实例；真实库只备份、不写入
-- GUI 自动化：允许使用 cua-driver / 辅助功能驱动点击与按键
+- GUI 自动化：经 `npcua`（`scripts/stress/npcua_driver.py`，默认开启 PiP）在 `cua_agent` 副会话非抢占驱动，不干扰主用户 CopyAttach 实例与剪贴板
 - 网络故障注入：本地代理模拟，不改系统 hosts
 - 更新包签名校验尚未实现：本轮记为已知失败项，不阻塞其他套件
 - 脚本落点：`scripts/stress/`（`rust_suite.sh` / `data_suite.sh` / `ui_suite.sh` / `race_suite.sh` / `fault_suite.sh` 等）；`stress_test.sh` 只有 `COUNT` / `TEXT_RATIO` / `--measure-only` / `--generate-only`，没有套件参数

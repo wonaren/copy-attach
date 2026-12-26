@@ -46,13 +46,13 @@ E2/E3 都包含 Rust 检查。运行 GUI 的套件前构建当前 App。以 `bas
 ```bash
 bash scripts/verify.sh check "$D"
 bash scripts/verify.sh append "$D" --with-suites
-bash scripts/proof_capture.sh "$D" target "$WINDOW_ID"
+bash scripts/proof_capture.sh "$D" target --npcua
 bash scripts/proof_text.sh "$D" log /tmp/copyattach_debug.log
 bash scripts/proof_text.sh "$D" perf /tmp/perf-analyze.txt
 bash scripts/verify.sh append "$D" screenshot="$D/target.png" log="$D/log.txt" perf="$D/perf.txt"
 ```
 
-- `check` 只读。首次运行也可直接传 `--with-suites` 和多个 `--record label=路径`。套件会退出当前实例、启动隔离实例，部分会改变剪贴板和焦点。先保护现场，非文本剪贴板无法靠现有脚本完整还原。
+- `check` 只读。首次运行也可直接传 `--with-suites` 和多个 `--record label=路径`。所有套件均通过 `npcua` 在 `cua_agent` 副会话运行（默认开启 PiP），不退出主用户真实实例，也不干扰主用户剪贴板与焦点。
 - `append` 仅补一次尚未执行的套件或新增材料，不重跑已通过步骤。同一标签不能覆盖，多个样本另取名称。证据会复制进收据。截图和视频必须由 `proof_capture.sh` 生成同名 sidecar，文本证据必须由 `proof_text.sh` 加入本次 Verification nonce。截图按 MIME 检查，日志要求非空文本，perf 检查仪表输出与 VALID，vmmap 检查 Writable regions。sidecar 能证明材料属于本次收据，仍不能替代对画面内容的人工判断。
 - 缺项返回 **3**，按提示继续。**1** 表示失败，先读对应日志。**2** 表示用法错误。**0** 对验证命令表示范围内检查与材料齐全，仍需核对主张。只读计划成功也返回 0。
 - `check`、`append`、`accept` 复核 HEAD、工作区差异、非忽略的未跟踪文件、日志与材料的 SHA-256。构建过 App 时还核对主程序与 dylib。变化后旧收据只代表历史状态。忽略文件、系统权限和外部环境需另核对。旧版收据缺少步骤日志哈希，仍可阅读，不能续跑。
@@ -70,7 +70,7 @@ bash scripts/verify.sh accept "$D" \
 ## 哪些证据可信
 
 - 并发、竞态和地图中要求重复的路径至少 8 轮，写失败次数和总次数。检查无事件前先做正对照。例如真实拖拽读 `Apple CFPasteboard drag`。手工构造的 provider、Swift 替身、UI 套件里相邻功能的通过都不能外推。
-- 用 `bash scripts/proof_capture.sh "$D" target "$WINDOW_ID"` 捕获指定窗口。涉及顺序和闪烁用录屏。用 `proof_text.sh` 包装日志、perf 和 vmmap，保留 nonce 与源文件哈希。日志仅保留相关片段，避免记录真实用户数据。用日志标记结束，避免反复建连干扰内存观测。
+- 用 `bash scripts/proof_capture.sh "$D" target`（默认 `--npcua`）直接从 `cua_agent` 副会话无干扰取证；仅在确需捕获指定窗口 ID 时传第三个参数。涉及顺序和闪烁用录屏。用 `proof_text.sh` 包装日志、perf 和 vmmap，保留 nonce 与源文件哈希。日志仅保留相关片段，避免记录真实用户数据。用日志标记结束，避免反复建连干扰内存观测。
 - 写库实测先用 SQLite 在线备份并核对行数。压测复用 `scripts/stress/common.sh` 的 `backup_real_db` 和 `copy_db_into_scratch`，任一步失败立即退出。只改隔离副本，详见[专项规则](constraints.md)。不要对真实历史执行删除、清空、导入或迁移实验。
 - 性能仪表 VALID 只说明测量可用。还要检查 [预算及基线](../perf/BASELINE.md) 中对应路径的样本量、p95 与改动前后变化，未采到和超预算都不能算达标。内存按 `vmmap -summary` 的 written、resident、swapped_out 比较。
 
