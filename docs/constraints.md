@@ -104,7 +104,7 @@ LSUIElement agent app：无 Dock 图标，只有 MenuBarExtra + 浮动 NSPanel�
 ### 弹窗与窗口
 
 - SwiftUI 状态模型使用 `ObservableObject`。只发布视图读取的状态，缓存、任务、计时器与内部计数保持普通属性。单例和外部输入用 `@ObservedObject`，视图持有的模型用 `@StateObject`。行视图接收值，避免每行订阅整个后端。
-- 13.3 保留三处 `safeAreaRegions = []`。14+ 保留原生键盘、滚动、符号动画和钉图 display link。13 的键盘转发必须让位于菜单、输入法组字和行内编辑，切标签先滚到顶再异步切换。两条路径共用选中、Esc 分层和弹簧步进逻辑。
+- 13.3 保留各 `.titled` 窗口的 `safeAreaRegions = []`。14+ 保留原生键盘、滚动、符号动画和钉图 display link。13 的键盘转发必须让位于菜单、输入法组字和行内编辑，切标签先滚到顶再异步切换。两条路径共用选中、Esc 分层和弹簧步进逻辑。
 
 - **生命周期**：`LifecycleState`（closed/opening/open/closing）；closing 阶段再按快捷键走 `reverseToOpen()`，不要冷启动重建。
 - **临时置顶**：`isPinned` 不持久化，`close()` 复位。置顶时粘贴必须先 `relinquishKey()` 再 `restorePasteTargetFocus(force: true)`，否则 ⌘V 会被弹窗自己收到。

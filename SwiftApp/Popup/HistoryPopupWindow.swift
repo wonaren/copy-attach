@@ -19,6 +19,7 @@ class HistoryPopupWindow: NSPanel {
     }
 
     var isPresentingModalPanel = false
+    var activeSheetSession: PopupSheetSession?
     private(set) var isPinned = false
     private var mouseUpWatcher: Timer?
     private var postDragClickMonitor: Any?
@@ -657,6 +658,9 @@ class HistoryPopupWindow: NSPanel {
 
     override func close() {
         let perfClose = PerfSpan.start("swift", "popup.close")
+        activeSheetSession?.dismiss(immediately: true)
+        activeSheetSession = nil
+        isPresentingModalPanel = false
         lifecycleState = .closed
         isPinned = false
         if let token = previewSessionToken {

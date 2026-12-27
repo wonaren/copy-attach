@@ -197,20 +197,37 @@ struct ItemRowView: View {
     }
 
     private var tagBadges: some View {
-        HStack(spacing: 3) {
+        let formatted = tags.map { TagColor.displayTitle($0) }.joined(separator: "、")
+        return HStack(spacing: 3) {
             ForEach(tags.prefix(2), id: \.self) { tag in
-                tagBadge(tag.count > 8 ? tag.prefix(7) + "…" : tag)
+                coloredTagBadge(tag)
             }
             if tags.count > 2 {
-                tagBadge("+\(tags.count - 2)")
+                overflowTagBadge("+\(tags.count - 2)")
             }
         }
-        .help("标签: \(tags.joined(separator: "、"))")
+        .help("标签: \(formatted)")
         .accessibilityElement()
-        .accessibilityLabel("标签 \(tags.joined(separator: "、"))")
+        .accessibilityLabel("标签 \(formatted)")
     }
 
-    private func tagBadge(_ title: String) -> some View {
+    private func coloredTagBadge(_ tag: String) -> some View {
+        let fg = isSelected ? Color.white : TagColor.foreground(for: tag, colorScheme: colorScheme)
+        let bg = isSelected ? Color.white.opacity(0.20) : TagColor.background(for: tag, colorScheme: colorScheme)
+        let border = isSelected ? Color.white.opacity(0.18) : TagColor.border(for: tag, colorScheme: colorScheme)
+        let name = TagColor.truncatedName(tag, maxLength: 8)
+        return (Text("#").foregroundColor(fg.opacity(isSelected ? 0.68 : 0.60))
+                + Text(name).foregroundColor(fg))
+            .font(.system(size: 9.5, weight: .medium))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(bg))
+            .overlay(Capsule().strokeBorder(border, lineWidth: 0.5))
+    }
+
+    private func overflowTagBadge(_ title: String) -> some View {
         Text(title)
             .font(.system(size: 9.5, weight: .medium))
             .foregroundColor(sourceNameColor(isSelected))

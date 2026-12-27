@@ -66,6 +66,9 @@ fn test_tag_crud_search_and_favorite_policy() {
     assert_eq!(load_tags(&conn).unwrap()[&id], ["100%", "发票"]);
     assert!(load_favorites(&conn).unwrap().contains(&id), "a new tag must favorite the entry");
     assert_eq!(search_history(&conn, "发票"), [id]);
+    assert_eq!(search_history(&conn, "#发票"), [id]);
+    assert_eq!(search_history(&conn, "＃发票"), [id]);
+    assert!(search_history(&conn, "#").is_empty());
     assert_eq!(search_history(&conn, "0%"), [id]);
     assert!(search_history(&conn, "0_").is_empty(), "LIKE wildcards must stay literal");
 

@@ -89,6 +89,12 @@ pub(crate) fn search_history(conn: &Connection, query: &str) -> Vec<u64> {
         }
     }
 
+    let tag_query = query.trim_start_matches(['#', '＃']);
+    let tag_like = if tag_query.is_empty() {
+        like.clone()
+    } else {
+        format!("%{}%", escape_like(tag_query))
+    };
     let mut meta_stmt = match conn.prepare(
         "SELECT entry_id FROM clipboard_history
          WHERE id NOT IN (SELECT row_id FROM clipboard_deleted)
@@ -96,7 +102,7 @@ pub(crate) fn search_history(conn: &Connection, query: &str) -> Vec<u64> {
                 OR custom_label LIKE ?1 ESCAPE '\\'
                 OR source_name LIKE ?1 ESCAPE '\\'
                 OR entry_id IN (SELECT entry_id FROM clipboard_entry_tags
-                                WHERE tag LIKE ?1 ESCAPE '\\'))",
+                                WHERE tag LIKE ?2 ESCAPE '\\'))",
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -104,7 +110,7 @@ pub(crate) fn search_history(conn: &Connection, query: &str) -> Vec<u64> {
             return ids;
         }
     };
-    let meta_rows = match meta_stmt.query_map(rusqlite::params![&like], |row| row.get::<_, i64>(0)) {
+    let meta_rows = match meta_stmt.query_map(rusqlite::params![&like, &tag_like], |row| row.get::<_, i64>(0)) {
         Ok(r) => r,
         Err(e) => {
             crate::error_log!("CopyAttach: metadata LIKE search failed: {e}");

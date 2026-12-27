@@ -50,6 +50,7 @@ class PopupHostingView: NSHostingView<AnyView> {
             super.mouseDown(with: event)
             return
         }
+        NotificationCenter.default.post(name: popupWillMoveNotification, object: nil)
         window?.performDrag(with: event)
     }
 

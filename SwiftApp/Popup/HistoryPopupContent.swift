@@ -436,6 +436,7 @@ struct HistoryPopupContent: View {
         switch key {
         case .up:
             Perf.instant("swift", "nav.input", data: "up")
+            pinnedPasteAnchor = nil
             if selectedIndex > 0 {
                 let nextIndex = selectedIndex - 1
                 selectedIndex = nextIndex
@@ -447,6 +448,7 @@ struct HistoryPopupContent: View {
             }
         case .down:
             Perf.instant("swift", "nav.input", data: "down")
+            pinnedPasteAnchor = nil
             if selectedIndex < maxIndex {
                 let nextIndex = selectedIndex + 1
                 selectedIndex = nextIndex
@@ -796,6 +798,7 @@ struct HistoryPopupContent: View {
         }
         .onValueChange(of: filterMode) { _, _ in
             selectedTag = nil
+            pinnedPasteAnchor = nil
             mouseSelectedItemId = nil
             commitPendingInlineEdit()
             closePreview()
@@ -1330,6 +1333,7 @@ struct HistoryPopupContent: View {
         let items = displayItems
         guard items.indices.contains(index), items[index].id == item.id else { return }
         if !singleClickUsesItem && (mouseSelectedItemId != item.id || selectedIndex != index + 1) {
+            pinnedPasteAnchor = nil
             if hoverPreviewSource == .keyboard {
                 if hoverPreviewEntryId == item.id {
                     hoverPreviewSource = .mouse

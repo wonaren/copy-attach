@@ -317,6 +317,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func toggleStressPanel() {
+        let blocked = MainActor.assumeIsolated { () -> Bool in
+            guard HistoryPopupWindow.shared.isPresentingModalPanel else { return false }
+            debugLog("toggleStressPanel: a modal panel is open; keeping the popup")
+            NSApp.activate(ignoringOtherApps: true)
+            return true
+        }
+        if blocked { return }
         guard clipboard_stress_available() == 1 else {
             let alert = NSAlert()
             alert.messageText = "Stress-Test 功能未启用"
@@ -345,6 +352,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @MainActor @objc func openSettings() {
+        if HistoryPopupWindow.shared.isPresentingModalPanel {
+            debugLog("openSettings: a modal panel is open; keeping the popup")
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         isPresentingAppWindow = true
         defer { isPresentingAppWindow = false }
         if HistoryPopupWindow.shared.isVisible {
