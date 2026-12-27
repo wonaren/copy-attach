@@ -9,15 +9,27 @@ if [ "${1:-}" = "--selftest" ]; then
     BASH_BIN="/bin/bash"
     [ -x "$BASH_BIN" ] || BASH_BIN="bash"
     SELFTEST_FAIL=0
+    REPO_TAG="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
+    if [ -n "$REPO_TAG" ]; then
+        mkdir -p "$TMP_ROOT/git-template"
+        ( cd "$TMP_ROOT/git-template" && git init -q && git -c user.email=selftest@example.com -c user.name=selftest commit --allow-empty -qm selftest && git tag "$REPO_TAG" )
+    fi
     fresh() {
         rm -rf "$TMP_ROOT/repo"
         mkdir -p "$TMP_ROOT/repo/build"
         cp build/package_dmg.sh "$TMP_ROOT/repo/build/"
         rsync -a src SwiftApp scripts docs perf build.sh stress_test.sh Cargo.toml CHANGELOG.md "$TMP_ROOT/repo/"
+        if [ "${1:-}" != "--no-git" ] && [ -d "$TMP_ROOT/git-template/.git" ]; then
+            cp -R "$TMP_ROOT/git-template/.git" "$TMP_ROOT/repo/.git"
+        fi
     }
     run_guardrails() {
         set +e
-        "$BASH_BIN" "$TMP_ROOT/repo/scripts/guardrails.sh" >"$TMP_ROOT/out" 2>&1
+        if [ "${1:-}" = "--strict-version" ]; then
+            ALLOW_VERSION_MINOR_BUMP=0 "$BASH_BIN" "$TMP_ROOT/repo/scripts/guardrails.sh" >"$TMP_ROOT/out" 2>&1
+        else
+            "$BASH_BIN" "$TMP_ROOT/repo/scripts/guardrails.sh" >"$TMP_ROOT/out" 2>&1
+        fi
         RUN_RC=$?
         set -e
     }
@@ -75,14 +87,14 @@ if [ "${1:-}" = "--selftest" ]; then
     fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();open(p,"w").write(s.replace("mpsc::sync_channel::<ImagePhase2Job>(1)","mpsc::sync_channel::<ImagePhase2Job>(64)",1))' "$TMP_ROOT/repo/src/monitor.rs"; run_guardrails; expect_fail G006-capacity G006
     fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();open(p,"w").write(s.replace("mpsc::sync_channel::<ImagePhase2Job>(1)","mpsc::channel::<ImagePhase2Job>()",1))' "$TMP_ROOT/repo/src/monitor.rs"; run_guardrails; expect_fail G006-channel G006
     fresh; printf '\nfunc selftestCall() { malloc_zone_pressure_relief(nil, 0) }\n' >> "$TMP_ROOT/repo/SwiftApp/CopyAttachApp.swift"; run_guardrails; expect_fail G007 G007
-    fresh
+    fresh --no-git
     TAG="v$(python3 -c 'import re,sys;m=re.search(r"^version = \"(\d+)\.(\d+)\.",open(sys.argv[1]).read(),re.M);print("%s.%s.0"%(m.group(1),m.group(2)))' "$TMP_ROOT/repo/Cargo.toml")"
     ( cd "$TMP_ROOT/repo" && git init -q && git add -A && git -c user.email=selftest@example.com -c user.name=selftest commit -qm selftest && git tag "$TAG" )
     bump_minor_version
-    run_guardrails; expect_fail G008 G008
-    fresh
+    run_guardrails --strict-version; expect_fail G008 G008
+    fresh --no-git
     bump_minor_version
-    run_guardrails; expect_fail G008-no-tag G008
+    run_guardrails --strict-version; expect_fail G008-no-tag G008
     fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();open(p,"w").write(s.replace("Developer ID Application|Apple Development","codesigning",1))' "$TMP_ROOT/repo/build.sh"; run_guardrails; expect_fail G009 G009
     fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();open(p,"w").write(s.replace("<string>0.0.0</string>","<string>0.115.0</string>",1))' "$TMP_ROOT/repo/SwiftApp/Info.plist"; run_guardrails; expect_fail G010 G010
     fresh; printf '\nlet selftest = "license_server"\n' >> "$TMP_ROOT/repo/SwiftApp/CopyAttachApp.swift"; run_guardrails; expect_fail G011 G011
