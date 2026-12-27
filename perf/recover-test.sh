@@ -22,7 +22,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "REAL_DB_BEFORE: size=$(stat -f%z "$REALDB") mtime=$(stat -f%m "$REALDB") perms=$(stat -f%p "$REALDB")"
-npcua health >/dev/null
+npcua ensure >/dev/null
 if [ "$NPCUA_PIP" = "1" ]; then
     PIP_PID="$(npcua start-pip --run-dir "$TESTDIR/pip")"
 fi

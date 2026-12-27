@@ -90,7 +90,7 @@ log "隔离库就绪：$TARGET_DB（${ACTUAL_ROWS} 行，$(echo "scale=2; $DB_SI
 echo "DB Size: $(echo "scale=2; $DB_SIZE/1048576" | bc) MB" >> "$REPORT"
 
 h1 "Phase 4: Launch isolated app in cua_agent via npcua"
-npcua health >>"$REPORT" 2>&1
+npcua ensure >>"$REPORT" 2>&1
 if [ "$NPCUA_PIP" = "1" ]; then
     PIP_PID="$(npcua start-pip --run-dir "$WORK_DIR/pip")"
     log "npcua-pip 已启动（pid=${PIP_PID}）"

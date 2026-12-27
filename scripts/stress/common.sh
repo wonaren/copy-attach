@@ -56,7 +56,7 @@ report_header() {
 }
 
 ensure_npcua_ready() {
-    npcua health >>"$REPORT" 2>&1 || { fail "npcua daemon 不可用或未就绪（需打开弹窗/启动隔离 App 的实机测试须在 cua_agent 副会话运行）"; return 1; }
+    npcua ensure >>"$REPORT" 2>&1 || { fail "npcua daemon 不可用或未就绪（需打开弹窗/启动隔离 App 的实机测试须在 cua_agent 副会话运行；先尝试 python3 scripts/stress/npcua_driver.py ensure，若冷启动或锁屏请在 /Users/wonaren/XCCCC/vs/npcua-rs 执行 ./target/release/npcua --config config/local.json session up）"; return 1; }
     if [ "${NPCUA_PIP:-1}" = "1" ] && [ -z "${PIP_PID:-}" ]; then
         PIP_PID="$(npcua start-pip --run-dir "$RUN_DIR/pip")" || { fail "npcua-pip 启动失败"; return 1; }
         log "npcua-pip 已启动（pid=${PIP_PID}）"

@@ -177,16 +177,32 @@ def make_dir_agent_accessible(data_dir):
             pass
 
 
-def cmd_health(args, base_url, token):
+def startup_hint():
+    root = str(DEFAULT_NPCUA_ROOT)
+    return (
+        f"启动/恢复 npcua：\n"
+        f"  1) 静默拉起 daemon（不干扰主用户）：ssh -F /dev/null -o BatchMode=yes {SSH_TARGET} "
+        f"'u=$(id -u); launchctl kickstart -k gui/$u/com.npcua.rs.daemon || launchctl bootstrap gui/$u ~/Library/LaunchAgents/com.npcua.rs.daemon.plist'\n"
+        f"  2) 重启后冷启动或副会话锁屏：cd {root} && ./target/release/npcua --config config/local.json session up"
+        f"（若提示缺少 127.0.0.2 先执行 sudo ifconfig lo0 alias 127.0.0.2 up）\n"
+        f"  3) 首次安装/重装 LaunchAgent：cd {root} && ./target/release/npcua --config config/local.json deploy"
+    )
+
+
+def check_health_once(base_url, token):
     st, body = http_json(base_url, token, "GET", "/health")
     if st != 200 or not body.get("ok"):
-        die(f"daemon unhealthy status={st} body={body}")
+        return False, f"daemon unhealthy status={st} body={body}", st, body
     perms = body.get("permissions") or {}
     sess = body.get("session") or {}
     if not perms.get("accessibility_trusted") or not perms.get("screen_recording_ok"):
-        die(f"missing TCC permissions: {perms}")
+        return False, f"missing TCC permissions: {perms}", st, body
     if sess.get("screen_locked"):
-        die("cua_agent session is locked")
+        return False, "cua_agent session is locked", st, body
+    return True, "", st, body
+
+
+def print_health_summary(body):
     print(
         json.dumps(
             {
@@ -199,6 +215,52 @@ def cmd_health(args, base_url, token):
             ensure_ascii=False,
         )
     )
+
+
+def cmd_health(args, base_url, token):
+    ok, reason, _st, body = check_health_once(base_url, token)
+    if not ok:
+        die(f"{reason}\n{startup_hint()}")
+    print_health_summary(body)
+
+
+def cmd_ensure(args, base_url, token):
+    ok, reason, st, body = check_health_once(base_url, token)
+    if ok:
+        print_health_summary(body)
+        return
+    if st == 0:
+        kick = ssh_agent(
+            'u=$(id -u); '
+            'launchctl kickstart -k "gui/$u/com.npcua.rs.daemon" 2>/dev/null || '
+            '(launchctl bootstrap "gui/$u" ~/Library/LaunchAgents/com.npcua.rs.daemon.plist 2>/dev/null && '
+            'launchctl kickstart -k "gui/$u/com.npcua.rs.daemon" 2>/dev/null)',
+            timeout=15,
+        )
+        if kick.returncode == 0:
+            deadline = time.monotonic() + args.timeout
+            while time.monotonic() < deadline:
+                ok, reason, st, body = check_health_once(base_url, token)
+                if ok:
+                    print_health_summary(body)
+                    return
+                if st == 200:
+                    break
+                time.sleep(0.3)
+    if args.session_up:
+        npcua_bin = Path(os.environ.get("NPCUA_BIN", str(DEFAULT_NPCUA_ROOT / "target/release/npcua")))
+        if not npcua_bin.is_file() or not os.access(npcua_bin, os.X_OK):
+            die(f"npcua binary not executable: {npcua_bin}\n{startup_hint()}")
+        r = subprocess.run([str(npcua_bin), "--config", args.config, "session", "up"], check=False)
+        if r.returncode == 0:
+            deadline = time.monotonic() + args.timeout
+            while time.monotonic() < deadline:
+                ok, reason, st, body = check_health_once(base_url, token)
+                if ok:
+                    print_health_summary(body)
+                    return
+                time.sleep(0.3)
+    die(f"{reason}\n{startup_hint()}")
 
 
 def cmd_start_pip(args, base_url, token):
@@ -524,6 +586,10 @@ def build_parser():
 
     sub.add_parser("health")
 
+    sp = sub.add_parser("ensure")
+    sp.add_argument("--timeout", type=float, default=10.0)
+    sp.add_argument("--session-up", action="store_true")
+
     sp = sub.add_parser("start-pip")
     sp.add_argument("--run-dir", required=True)
     sp.add_argument("--parent-pid", type=int, default=0)
@@ -609,6 +675,7 @@ def build_parser():
 
 DISPATCH = {
     "health": cmd_health,
+    "ensure": cmd_ensure,
     "start-pip": cmd_start_pip,
     "launch": cmd_launch,
     "quit": cmd_quit,

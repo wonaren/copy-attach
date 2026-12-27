@@ -208,7 +208,9 @@ class NpcuaDriver(unittest.TestCase):
         self.assertTrue(parsed_launch.perf and parsed_launch.debug_log and parsed_launch.preserve_perms)
         parsed_batch = parser.parse_args(["pbcopy-batch", "--prefix", "P-", "--count", "3", "--pad", "4", "--interval", "0.1"])
         self.assertEqual((parsed_batch.prefix, parsed_batch.count, parsed_batch.pad), ("P-", 3, 4))
-        for required_cmd in ("health", "start-pip", "launch", "quit", "toggle-popup", "pbcopy", "pbcopy-batch", "alive", "kill-hard", "proc-stats", "vmmap", "screenshot"):
+        parsed_ensure = parser.parse_args(["ensure", "--session-up", "--timeout", "15"])
+        self.assertTrue(parsed_ensure.session_up and parsed_ensure.timeout == 15.0)
+        for required_cmd in ("health", "ensure", "start-pip", "launch", "quit", "toggle-popup", "pbcopy", "pbcopy-batch", "alive", "kill-hard", "proc-stats", "vmmap", "screenshot"):
             self.assertIn(required_cmd, drv.DISPATCH)
 
 

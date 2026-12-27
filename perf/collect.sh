@@ -50,7 +50,7 @@ cmd_launch() {
     local data_dir="${COPYATTACH_DATA_DIR:-/tmp/copyattach-perf/data}"
     mkdir -p "$data_dir"
     chmod 777 "$(dirname "$data_dir")" "$data_dir" 2>/dev/null || true
-    npcua health >/dev/null
+    npcua ensure >/dev/null
     local pid
     pid="$(npcua launch --app "$APP" --data-dir "$data_dir" --perf)"
     if [ -z "$pid" ]; then

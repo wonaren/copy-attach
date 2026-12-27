@@ -117,6 +117,13 @@
 | `scripts/stress/common.sh` | 隔离启动、备份、vmmap、日志等待等公共函数 |
 
 ```bash
+# 若 npcua 未运行，先检查/静默拉起 daemon（脚本也会自动调用 ensure）：
+python3 scripts/stress/npcua_driver.py ensure
+# 系统重启后 cua_agent 未登录或锁屏时冷启动/解锁（成功后自动关闭 Screen Sharing）：
+# cd /Users/wonaren/XCCCC/vs/npcua-rs && ./target/release/npcua --config config/local.json session up
+# 首次或未安装 LaunchAgent 时部署：
+# cd /Users/wonaren/XCCCC/vs/npcua-rs && ./target/release/npcua --config config/local.json deploy
+
 bash scripts/stress/prepare.sh
 bash scripts/stress/data_suite.sh                # 1000 条 + 200 次捕获 + 10 次开合
 bash scripts/stress/data_suite.sh --full         # 10000 条数据集
