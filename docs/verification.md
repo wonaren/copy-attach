@@ -33,7 +33,7 @@ bash scripts/verify.sh tools --claim "工作区变化后拒绝复用旧收据"
 | `update` | E3 | 更新说明测试、screenshot、install-log。安装验证使用可丢弃 App 副本 |
 | 推送 / 发布 | 独立流程 | `bash check_push.sh`、正式签名和 [压测计划](stress-test-plan.md) P1 + P3 |
 
-E2/E3 都包含 Rust 检查。运行 GUI 的套件前构建当前 App。以 `bash scripts/verify.sh plan 范围` 查看实际命令，定义在 `scripts/verify.py`。CI lint 跑验证工具回归、静态检查自测和 `verify.sh rust`。推送脚本也调用 rust。两者都不代替 GUI 实测。
+E2/E3 都包含 Rust 检查。运行 GUI 的套件前构建当前 App。以 `bash scripts/verify.sh plan 范围` 查看实际命令，定义在 `scripts/verify.py`。CI lint 跑验证工具回归、静态检查自测和 `verify.sh rust`，与两个架构的构建并行排队，三者都通过才发布。推送脚本也调用 rust。两者都不代替 GUI 实测。
 
 `tools` 范围还会穷举粘贴队列的抽象状态，检查队列唯一性、顺序、终止状态和事件监听器生命周期。它是状态模型证据，不能代替真实 App 路径。支持场景的 UI 套件会读取功能配置中的 `scenario`，只运行对应的搜索、收藏、预览、队列或弹窗段落。尚未自动化的功能明确标成 `manual`，不会伪装成已覆盖。
 

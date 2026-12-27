@@ -361,6 +361,34 @@ pub(crate) fn claim_pages(ptr: *const u8, byte_len: usize) -> bool {
     }
 }
 
+const FRESH_CLAIM_ATTEMPTS: usize = 4;
+
+pub(crate) fn alloc_claimed(capacity: usize) -> Option<Vec<u8>> {
+    alloc_claimed_with(capacity, claim_pages)
+}
+
+pub(crate) fn alloc_claimed_zeroed(len: usize) -> Option<Vec<u8>> {
+    let mut buf = alloc_claimed(len)?;
+    buf.resize(len, 0);
+    Some(buf)
+}
+
+pub(crate) fn alloc_claimed_with(
+    capacity: usize,
+    mut claim: impl FnMut(*const u8, usize) -> bool,
+) -> Option<Vec<u8>> {
+    let mut rejected: Vec<Vec<u8>> = Vec::new();
+    while rejected.len() < FRESH_CLAIM_ATTEMPTS {
+        let fresh: Vec<u8> = Vec::with_capacity(capacity);
+        if claim(fresh.as_ptr(), fresh.capacity()) {
+            return Some(fresh);
+        }
+        rejected.push(fresh);
+    }
+    crate::error_log!("CopyAttach: fresh buffer cap={capacity} could not be claimed after {FRESH_CLAIM_ATTEMPTS} attempts");
+    None
+}
+
 pub(crate) struct MarkBlobReusableOnDrop(pub(crate) Vec<u8>);
 
 impl Drop for MarkBlobReusableOnDrop {

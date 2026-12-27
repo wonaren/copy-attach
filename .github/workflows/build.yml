@@ -103,7 +103,6 @@ jobs:
   # ──────────────────────────────────────────────
   build:
     name: Build App (${{ matrix.arch }})
-    needs: lint
     strategy:
       fail-fast: false
       matrix:
@@ -265,7 +264,7 @@ jobs:
   release:
     name: Publish Release
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.create_release || inputs.lanzou_upload))
-    needs: build
+    needs: [lint, build]
     runs-on: ubuntu-latest
     # 该环境仍承载 LANZOU_COOKIE 等发布用 secrets（环境名沿用历史命名）。
     environment: src2release-env

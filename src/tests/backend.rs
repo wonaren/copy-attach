@@ -1621,3 +1621,31 @@ fn test_wait_for_capture_times_out_without_advancing() {
         "wait_for_capture must return the unchanged counter on timeout"
     );
 }
+
+#[test]
+fn test_alloc_claimed_retries_with_a_different_block() {
+    let capacity = 8_304_604;
+    let mut offered = Vec::new();
+    let buf = crate::backend::alloc_claimed_with(capacity, |ptr, len| {
+        offered.push((ptr as usize, len));
+        offered.len() == 3
+    })
+    .expect("a later block must be accepted after earlier ones are rejected");
+
+    assert_eq!(offered.len(), 3);
+    assert_eq!(buf.as_ptr() as usize, offered[2].0, "the accepted block must be the one returned");
+    assert!(buf.capacity() >= capacity);
+    let distinct: HashSet<usize> = offered.iter().map(|(ptr, _)| *ptr).collect();
+    assert_eq!(distinct.len(), 3, "rejected blocks must be held so malloc cannot hand them back");
+}
+
+#[test]
+fn test_alloc_claimed_gives_up_when_every_block_is_rejected() {
+    let mut attempts = 0;
+    let buf = crate::backend::alloc_claimed_with(8_304_604, |_, _| {
+        attempts += 1;
+        false
+    });
+    assert!(buf.is_none(), "an unclaimable buffer must never be handed out");
+    assert_eq!(attempts, 4);
+}

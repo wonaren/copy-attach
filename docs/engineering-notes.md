@@ -784,3 +784,9 @@ SwiftApp/（共 75 个 .swift 文件）
 
 - CI `cargo test` 在 `test_streaming_hash_and_thumbnail_match_full_decode` 偶发失败：回溯帧 6/7/8 指向测试闭包，与 `Option::unwrap()` 在测试体返回 None 的帧序一致 —— `encode_png` 或 `create_thumbnail_fast` 的 `claim_pages` 被拒。实测各用例 PNG 输出总比原始 RGBA 大（+91…+3613 字节），`encode_png_into` 却只按 `rgba_bytes.len()` 预分配，`write_to` 每次都会触发 Vec 倍增 realloc，违反「大缓冲禁止 realloc 增长」契约：在 macOS 26 CI 上生成多 vm_map entry 块，后续 `claim_pages` 报 EINVAL 返回 None（Phase 2 编码失败还会移除待落库图片条目）。
 - 修复：`png_encode_capacity` 按 `raw + height + raw/1024 + 1024` 预留上界，编码后若仍增长则换入新的已认领缓冲；新增 `test_encode_png_into_reserves_room_for_png_overhead` 断言容量等于上界且缓冲指针不移动。
+
+### 新分配缓冲认领被拒（0.115.2，2026-12-27）
+
+- 更正上一节：预分配没有消除 CI 失败。预分配之后的运行 51977333110 记录到 `madvise FREE_REUSE failed len=8290304: Invalid argument`，紧接着 `encode scratch cap=8304604 could not be claimed`，即刚 `Vec::with_capacity` 出来、尚未写入的缓冲被拒。「首次分配永远是单一映射、认领必成功」不成立。
+- 只在 CI 的 `macos-26-arm64` 镜像上观察到；本机 macOS 27.3 跑测试二进制 120 轮（全量 80、图片 40）0 次。内核拒绝的具体原因未确认。
+- 处理：新缓冲统一走 `alloc_claimed` / `alloc_claimed_zeroed`，被拒的块先持有再另行分配，避免 malloc 把同一块还回来，最多 4 次，仍失败才返回 None。同一次失败运行里其他同尺寸分配认领成功，这是重试的依据；在 macOS 26 上的效果待 CI 复验。

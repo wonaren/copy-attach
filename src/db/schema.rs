@@ -704,13 +704,12 @@ pub(crate) fn migrate_one_thumbnail_row(
         }
         scratch.clear();
         if scratch.capacity() < raw.len() {
-            let fresh: Vec<u8> = Vec::with_capacity(raw.len());
             crate::backend::mark_pages_reusable(scratch.as_ptr(), scratch.capacity());
-            if !crate::backend::claim_pages(fresh.as_ptr(), fresh.capacity()) {
+            let Some(fresh) = crate::backend::alloc_claimed(raw.len()) else {
                 crate::error_log!("CopyAttach: thumbnail migration: fresh scratch could not be claimed for row {id}");
                 crate::backend::mark_pages_reusable(raw.as_ptr(), raw.capacity());
                 return None;
-            }
+            };
             *scratch = fresh;
         }
         scratch.extend_from_slice(&raw);

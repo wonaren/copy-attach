@@ -11,22 +11,14 @@ pub(crate) fn encode_png_into(width: u32, height: u32, rgba_bytes: &[u8], output
     output.clear();
     let needed = png_encode_capacity(height, rgba_bytes.len())?;
     if output.capacity() < needed {
-        let fresh: Vec<u8> = Vec::with_capacity(needed);
-        if !crate::backend::claim_pages(fresh.as_ptr(), fresh.capacity()) {
-            crate::error_log!("CopyAttach: encode scratch cap={} could not be claimed", fresh.capacity());
-            return None;
-        }
+        let fresh = crate::backend::alloc_claimed(needed)?;
         let old = std::mem::replace(output, fresh);
         crate::backend::mark_pages_reusable(old.as_ptr(), old.capacity());
     }
     let claimed_capacity = output.capacity();
     img.write_to(&mut std::io::Cursor::new(&mut *output), image::ImageFormat::Png).ok()?;
     if output.capacity() != claimed_capacity {
-        let mut rehomed: Vec<u8> = Vec::with_capacity(output.len());
-        if !crate::backend::claim_pages(rehomed.as_ptr(), rehomed.capacity()) {
-            crate::error_log!("CopyAttach: encode output cap={} could not be claimed", rehomed.capacity());
-            return None;
-        }
+        let mut rehomed = crate::backend::alloc_claimed(output.len())?;
         rehomed.extend_from_slice(output);
         let grown = std::mem::replace(output, rehomed);
         crate::backend::mark_pages_reusable(grown.as_ptr(), grown.capacity());
@@ -57,11 +49,7 @@ pub(crate) fn decode_png_rgba8_into(png: &[u8], out: &mut Vec<u8>) -> Option<(u3
     }
     let needed = (w as usize) * (h as usize) * 4;
     if out.capacity() < needed {
-        let fresh: Vec<u8> = Vec::with_capacity(needed);
-        if !crate::backend::claim_pages(fresh.as_ptr(), fresh.capacity()) {
-            crate::error_log!("CopyAttach: decode scratch cap={} could not be claimed", fresh.capacity());
-            return None;
-        }
+        let fresh = crate::backend::alloc_claimed(needed)?;
         let old = std::mem::replace(out, fresh);
         crate::backend::mark_pages_reusable(old.as_ptr(), old.capacity());
     }
@@ -199,11 +187,7 @@ pub(crate) fn resize_rgba_into(
     let scale_x = width as f32 / dst_w as f32;
     let scale_y = height as f32 / dst_h as f32;
 
-    let mut ring = vec![0u8; row_bytes * RESIZE_RING_ROWS];
-    if !crate::backend::claim_pages(ring.as_ptr(), ring.capacity()) {
-        crate::error_log!("CopyAttach: resize ring scratch cap={} could not be claimed", ring.capacity());
-        return None;
-    }
+    let mut ring = crate::backend::alloc_claimed_zeroed(row_bytes * RESIZE_RING_ROWS)?;
     let mut ring_valid = [-1i64; RESIZE_RING_ROWS];
 
     for y in 0..dst_h as usize {
@@ -277,11 +261,7 @@ pub(crate) fn resize_rgba(
     if dst_w >= width && dst_h >= height {
         return Some(src[..src_len].to_vec());
     }
-    let mut out = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
-    if !crate::backend::claim_pages(out.as_ptr(), out.capacity()) {
-        crate::error_log!("CopyAttach: resize output cap={} could not be claimed", out.capacity());
-        return None;
-    }
+    let mut out = crate::backend::alloc_claimed_zeroed((dst_w as usize) * (dst_h as usize) * 4)?;
     match resize_rgba_into(src, width, height, dst_w, dst_h, &mut out) {
         Some(()) => Some(out),
         None => {
@@ -328,17 +308,13 @@ pub(crate) fn hash_and_thumbnail_streaming(png: &[u8]) -> Option<StreamedRgba8> 
         }
     };
     let line_size = (width as usize) * 4;
-    let mut row = crate::backend::MarkBlobReusableOnDrop(vec![0u8; line_size]);
-    if !crate::backend::claim_pages(row.0.as_ptr(), row.0.capacity()) {
-        crate::error_log!("CopyAttach: streaming row buffer cap={} could not be claimed", row.0.capacity());
-        return None;
-    }
+    let mut row = crate::backend::MarkBlobReusableOnDrop(
+        crate::backend::alloc_claimed_zeroed(line_size)?,
+    );
     let mut gray_row = if gray_alpha {
-        let r = crate::backend::MarkBlobReusableOnDrop(vec![0u8; (width as usize) * 2]);
-        if !crate::backend::claim_pages(r.0.as_ptr(), r.0.capacity()) {
-            crate::error_log!("CopyAttach: streaming gray row cap={} could not be claimed", r.0.capacity());
-            return None;
-        }
+        let r = crate::backend::MarkBlobReusableOnDrop(
+            crate::backend::alloc_claimed_zeroed((width as usize) * 2)?,
+        );
         Some(r)
     } else {
         None
@@ -364,12 +340,8 @@ pub(crate) fn hash_and_thumbnail_streaming(png: &[u8]) -> Option<StreamedRgba8> 
 
     let Some((thumb_w, thumb_h)) = thumbnail_target_dims(width, height) else {
         let mut full = crate::backend::MarkBlobReusableOnDrop(
-            vec![0u8; line_size.checked_mul(height as usize)?],
+            crate::backend::alloc_claimed_zeroed(line_size.checked_mul(height as usize)?)?,
         );
-        if !crate::backend::claim_pages(full.0.as_ptr(), full.0.capacity()) {
-            crate::error_log!("CopyAttach: streaming full buffer cap={} could not be claimed", full.0.capacity());
-            return None;
-        }
         for y in 0..height as usize {
             read_next_row!();
             hash_row(&mut hash, &row.0);
@@ -387,19 +359,13 @@ pub(crate) fn hash_and_thumbnail_streaming(png: &[u8]) -> Option<StreamedRgba8> 
     };
 
     let row_bytes = (thumb_w as usize) * 4;
-    let mut ring = crate::backend::MarkBlobReusableOnDrop(vec![0u8; row_bytes * RESIZE_RING_ROWS]);
-    if !crate::backend::claim_pages(ring.0.as_ptr(), ring.0.capacity()) {
-        crate::error_log!("CopyAttach: streaming ring cap={} could not be claimed", ring.0.capacity());
-        return None;
-    }
+    let mut ring = crate::backend::MarkBlobReusableOnDrop(
+        crate::backend::alloc_claimed_zeroed(row_bytes * RESIZE_RING_ROWS)?,
+    );
     let mut ring_valid = [-1i64; RESIZE_RING_ROWS];
     let mut thumb = crate::backend::MarkBlobReusableOnDrop(
-        vec![0u8; row_bytes.checked_mul(thumb_h as usize)?],
+        crate::backend::alloc_claimed_zeroed(row_bytes.checked_mul(thumb_h as usize)?)?,
     );
-    if !crate::backend::claim_pages(thumb.0.as_ptr(), thumb.0.capacity()) {
-        crate::error_log!("CopyAttach: streaming thumb buffer cap={} could not be claimed", thumb.0.capacity());
-        return None;
-    }
     let scale_x = width as f32 / thumb_w as f32;
     let scale_y = height as f32 / thumb_h as f32;
     let mut decoded: u32 = 0;
@@ -520,17 +486,13 @@ pub(crate) fn stream_resize_preview_into(
     };
 
     let line_size = (width as usize) * 4;
-    let mut row = crate::backend::MarkBlobReusableOnDrop(vec![0u8; line_size]);
-    if !crate::backend::claim_pages(row.0.as_ptr(), row.0.capacity()) {
-        crate::error_log!("CopyAttach: preview stream row cap={} could not be claimed", row.0.capacity());
-        return None;
-    }
+    let mut row = crate::backend::MarkBlobReusableOnDrop(
+        crate::backend::alloc_claimed_zeroed(line_size)?,
+    );
     let mut gray_row = if gray_alpha {
-        let r = crate::backend::MarkBlobReusableOnDrop(vec![0u8; (width as usize) * 2]);
-        if !crate::backend::claim_pages(r.0.as_ptr(), r.0.capacity()) {
-            crate::error_log!("CopyAttach: preview stream gray cap={} could not be claimed", r.0.capacity());
-            return None;
-        }
+        let r = crate::backend::MarkBlobReusableOnDrop(
+            crate::backend::alloc_claimed_zeroed((width as usize) * 2)?,
+        );
         Some(r)
     } else {
         None
@@ -551,11 +513,9 @@ pub(crate) fn stream_resize_preview_into(
         }};
     }
 
-    let mut ring = crate::backend::MarkBlobReusableOnDrop(vec![0u8; row_bytes * RESIZE_RING_ROWS]);
-    if !crate::backend::claim_pages(ring.0.as_ptr(), ring.0.capacity()) {
-        crate::error_log!("CopyAttach: preview stream ring cap={} could not be claimed", ring.0.capacity());
-        return None;
-    }
+    let mut ring = crate::backend::MarkBlobReusableOnDrop(
+        crate::backend::alloc_claimed_zeroed(row_bytes * RESIZE_RING_ROWS)?,
+    );
     let mut ring_valid = [-1i64; RESIZE_RING_ROWS];
     let scale_x = width as f32 / dst_w as f32;
     let scale_y = height as f32 / dst_h as f32;
