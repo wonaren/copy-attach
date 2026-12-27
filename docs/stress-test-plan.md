@@ -18,7 +18,7 @@
 ## 执行约定（硬约束）
 
 - 任何写库实测前先在线备份，并核对行数与当前库一致；真实库只做只读备份，不被写入。
-- **全量副会话隔离**：所有压测与性能脚本（`scripts/stress/*_suite.sh`、`perf/collect.sh`、`perf/recover-test.sh`、`stress_test.sh`）统一经 `scripts/stress/npcua_driver.py` 在 `cua_agent` 副会话运行，默认开启 `npcua-pip` 实时监视窗；不退出/重启主用户 CopyAttach，不读写主用户剪贴板，不往主用户屏幕弹窗，不使用覆盖的 `HOME`。
+- **弹窗/画面隔离边界**：仅将需要打开 App 弹窗/预览/告警窗、操作实机交互或会干扰主用户画面的测试（`ui_suite.sh`、`data_suite.sh`、`race_suite.sh`、`soak_suite.sh`、`fault_suite.sh`、`popup_cycles.sh`、`thumb_probe.sh`、`perf/collect.sh` 弹窗开合）交给 `scripts/stress/npcua_driver.py` 在 `cua_agent` 副会话运行（默认开启 `npcua-pip`）；不开窗的后端/CLI/备份准备脚本（`cargo test`、`rust_suite.sh`、`prepare.sh`、`stress_test.sh --generate-only`、`perf/analyze.py` 等）直接本机运行，不依赖 `npcua`。`stress_test.sh` 与 `perf/recover-test.sh` 虽不开弹窗，但为避免与主用户单实例守卫冲突，启动隔离实例时走 `cua_agent` 且默认不弹 PiP（`NPCUA_PIP=0`）。
 - 隔离数据目录统一放在 `/tmp/copyattach-stress/...` 并通过 `COPYATTACH_DATA_DIR` 传入 `cua_agent` 实例。
 - 观测动作不得改变被测对象：不做轮询式建连、不额外起进程、不在测量时打开压力面板。
 - 冷启动测量必须等待一次性元数据迁移完成（日志出现 `metadata migration complete`）后再开始；迁移期间的开合、缩略图、内存数字只作为「升级瞬时项」单独记录。实测未等迁移时缩略图 p95 345–640ms，迁移后 20.5–22.6ms。
@@ -127,7 +127,7 @@ bash scripts/stress/fault_suite.sh               # 故障注入（--skip-disk �
 bash scripts/stress/soak_suite.sh --hours 8      # 8 小时长跑（全程在 cua_agent 副会话运行，默认开启 PiP）
 ```
 
-所有套件全程在 `cua_agent` 副会话通过 `npcua` 隔离执行，不退出主用户真实实例、不污染主用户剪贴板、不向主用户屏幕弹窗；真实库只备份、不写入。
+需要打开 App 弹窗的实机套件经 `npcua` 在 `cua_agent` 副会话隔离执行（默认开启 PiP），不干扰主用户窗口画面与剪贴板；不开窗的 `prepare.sh`、`rust_suite.sh` 与 `cargo test` 直接本机运行，不依赖 `npcua`。真实库只备份、不写入。
 
 ## 执行顺序
 

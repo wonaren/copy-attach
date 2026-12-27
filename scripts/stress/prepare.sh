@@ -5,8 +5,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 report_header
 h1 "P0 准备"
 
-npcua health >>"$REPORT" 2>&1 || fail "npcua daemon 不可用或未就绪（所有测试必须在 cua_agent 副会话运行）"
-
 [ -x "$BIN" ] || fail "找不到可执行文件：$BIN"
 if [ -x "$BIN" ]; then
     APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null || echo unknown)"
@@ -49,6 +47,6 @@ h1 "产物"
 log "运行目录：$RUN_DIR"
 log "隔离数据目录：$SCRATCH_DATA"
 log "报告：$REPORT"
-log "真实库未被修改；后续套件全程在 cua_agent 副会话通过 npcua 运行，不干扰主用户实例与剪贴板"
+log "真实库未被修改；后续需要打开 App 弹窗的实机套件经 npcua 在 cua_agent 副会话运行，不开窗的 Rust/CLI 测试直接本机运行"
 
 summary

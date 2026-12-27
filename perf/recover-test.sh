@@ -7,7 +7,7 @@ LOG="${LOG:-/tmp/copyattach_debug.log}"
 NPCUA_PY="$ROOT/scripts/stress/npcua_driver.py"
 TESTDIR="/tmp/copyattach-recover-db-$$"
 REALDB="$HOME/Library/Application Support/CopyAttach/history.db"
-NPCUA_PIP="${NPCUA_PIP:-1}"
+NPCUA_PIP="${NPCUA_PIP:-0}"
 PIP_PID=""
 
 npcua() { python3 "$NPCUA_PY" "$@"; }

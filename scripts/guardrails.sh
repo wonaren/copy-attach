@@ -443,7 +443,7 @@ else
     fail "构建必须使用 ARCH 和 MIN_MACOS=13.3，DMG 必须从 lipo 读取架构"
 fi
 
-section G018 "测试脚本全量隔离在 cua_agent（禁止干扰主用户）"
+section G018 "会弹窗/干扰画面的实机测试脚本经 npcua 在 cua_agent 运行"
 g18_hits="$(python3 - <<'PY'
 import re
 from pathlib import Path
@@ -471,9 +471,9 @@ print("\n".join(hits))
 PY
 )"
 if [ -z "$g18_hits" ]; then
-    pass "压测与性能脚本全部经 npcua 在 cua_agent 副会话运行，无主用户剪贴板/弹窗/进程干扰"
+    pass "需打开弹窗/驱动实机 App 的压测与性能脚本均经 npcua 在 cua_agent 运行，不干扰主用户画面"
 else
-    fail "禁止在测试脚本中直接操作主用户剪贴板、启动/杀掉主用户 CopyAttach 或修改主用户 defaults（必须经 scripts/stress/npcua_driver.py 在 cua_agent 副会话执行）："
+    fail "需打开弹窗/启动实机 App 的脚本不得在主用户直接 open App、执行 \$BIN、杀主用户进程或写主用户剪贴板（必须经 scripts/stress/npcua_driver.py 在 cua_agent 运行）："
     printf '%s\n' "$g18_hits" | sed 's/^/    /'
 fi
 
