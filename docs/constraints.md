@@ -41,7 +41,7 @@
 
 | 模块 | 职责 |
 |---|---|
-| `ffi/` | FFI 导出（8 个子模块）：`snapshot` / `search` / `init` / `accessors` / `paste` / `history` / `backup` / `stress` |
+| `ffi/` | FFI 导出（9 个子模块）：`snapshot` / `search` / `init` / `accessors` / `paste` / `history` / `favorite_text` / `backup` / `stress` |
 | `db/` | SQLite write-through：`schema`（连接/FTS5/`user_version` 迁移/`COPYATTACH_DATA_DIR`）、`crud`、`search`（FTS/LIKE）、`backup`。禁用 mmap，4MB page cache |
 | `monitor.rs` | 每 500ms 轮询 changeCount，write-through DB，ignore rules；同一次复制的连发写入折叠为一次捕获（`BURST_QUIET` / `BURST_REPEAT_WINDOW`）；读取文本为空时短重试（剪贴板分步写入竞态，读取失败不得丢弃已观察到的变化） |
 | `backend.rs` | `OnceLock<Backend>` 单例、entry_id、原子计数器、自写抑制、变更等待、捕获计数（只在 monitor 真实捕获时 +1，驱动复制音效）、`clipboard_nudge_monitor` 快速轮询窗口 |
@@ -74,6 +74,8 @@ LSUIElement agent app：无 Dock 图标，只有 MenuBarExtra + 浮动 NSPanel�
 - **两阶段图片捕获**：Phase 1 同步 hash + 缩略图并排队；Phase 2 编码完整 PNG，SQLite 提交后才发布到列表。Phase 2 是单 worker + 单槽有界队列，不要改回无界。
 - **内存治理**：启动不读剪贴板；图片表示按 PNG→TIFF→JPEG→GIF→WebP→BMP 取第一个存在的，不比较体积；预览解码走 Rust，不走 ImageIO，不用 `imageops::resize`。**改任何大缓冲路径前必读 `docs/engineering-notes.md` 的 madvise / claim 契约。**
 - **收藏**：`clipboard_favorites(entry_id)` 表是唯一权威。自动清理按全部活行算阈值，收藏与快捷槽位条目受保护。Swift 的 `favoriteIds` 只是快照镜像，不要写回 UserDefaults，也不要在列表发布时剪枝。
+- **标签**：`clipboard_entry_tags(entry_id, tag)` 侧表是唯一权威，Swift 的 `tagsByEntryId` 只是快照镜像。软删除保留标签供 ⌘Z 恢复，清空历史与备份覆盖恢复必须连标签一起清。裁剪、去重删行或迁移标签后必须同步刷新内存镜像（`refresh_after_removal`）。锁顺序：db → history → favorites → quick_slots → tags。
+- **编辑正文**：只走 `clipboard_update_text_by_id`，单事务同步 hash、preview、label 与 FTS。按 entry_id 缓存正文派生值的地方，缓存键必须含正文 hash。
 - **软删除**：删除只往 `clipboard_deleted` 侧表插一行，载荷行一个字节不动。不要改成 `clipboard_history` 上的 `deleted_at` 列（整行重写会读写 blob，实测 +24MB 滞留）。
   - 所有活行查询都要加 `id NOT IN (SELECT row_id FROM clipboard_deleted)`。
   - 撤销栈由 DB 派生；上限存在 `clipboard_meta.undo_budget_bytes`（`>0` 字节、`<0` 条数、`0` 不限，默认 `-1`）。淘汰预测必须在删除**之前**算。
@@ -105,6 +107,8 @@ LSUIElement agent app：无 Dock 图标，只有 MenuBarExtra + 浮动 NSPanel�
 - 13.3 保留三处 `safeAreaRegions = []`。14+ 保留原生键盘、滚动、符号动画和钉图 display link。13 的键盘转发必须让位于菜单、输入法组字和行内编辑，切标签先滚到顶再异步切换。两条路径共用选中、Esc 分层和弹簧步进逻辑。
 
 - **生命周期**：`LifecycleState`（closed/opening/open/closing）；closing 阶段再按快捷键走 `reverseToOpen()`，不要冷启动重建。
+- **临时置顶**：`isPinned` 不持久化，`close()` 复位。置顶时粘贴必须先 `relinquishKey()` 再 `restorePasteTargetFocus(force: true)`，否则 ⌘V 会被弹窗自己收到。
+- **弹窗上的模态面板**：弹出期间设 `isPresentingModalPanel`，此时全局热键不关闭弹窗，避免丢失未保存的编辑。
 - **开合缩放不走 SwiftUI `scaleEffect`**（每帧重新栅格化整棵树，字形位图永久滞留），用窗口层 `setContentScale` + `CASpringAnimation`。保留淡入看门狗。
 - **关闭**：前必须 `makeFirstResponder(nil)`；失焦关闭由 0.4s Timer 保证执行；关闭时置空 `contentView` 与 `popupHostingView` 释放视图图。
 - **窗口层级**：弹窗与 `.mini` / `.large` 预览同为 `.floating`；预览必须在 `NSApp.activate` 之后显式 `orderFrontRegardless()`，否则被弹窗盖住。引导：弹窗 → 遮罩 +1 → 卡片 +2。
@@ -118,7 +122,7 @@ LSUIElement agent app：无 Dock 图标，只有 MenuBarExtra + 浮动 NSPanel�
 - **选中高亮**用 `NSColor.selectedContentBackgroundColor`，不用 `controlAccentColor`（白字对比度低于 AA）；删除红向黑混合 22%；选中行不画来源胶囊。
 - **底栏数量的 `.contentTransition(.numericText())` 必须包在 `.drawingGroup()` 里**（否则每次变化滞留约 1.4MB）。切标签 = 先滚到顶、再切 filter。
 - 右键「另存为…」期间用 `isPresentingModalPanel` 屏蔽 resign-key 关闭。
-- 菜单栏找回 chip 文案必须短，加长会把更新徽标挤出 500pt 窗口。
+- 菜单栏找回 chip 文案必须短，加长会把更新徽标挤出 500pt 窗口；更新徽标显示时 chip 必须用紧凑态，否则 6 个 Tab 加徽标、新建与图钉按钮会溢出 500pt 顶栏。
 - 来源应用图标缓存**没有负缓存**（会把「已卸载」永久固化，重装后仍显示占位符）。
 
 ### 引导（`Onboarding/`）

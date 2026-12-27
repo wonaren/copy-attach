@@ -74,6 +74,13 @@ pub(crate) fn export_backup(
                 [],
             )
             .map_err(|e| format!("清理备份中的孤立快捷槽位失败: {e}"))?;
+        backup_conn
+            .execute(
+                "DELETE FROM clipboard_entry_tags
+                 WHERE entry_id NOT IN (SELECT entry_id FROM clipboard_history)",
+                [],
+            )
+            .map_err(|e| format!("清理备份中的孤立标签失败: {e}"))?;
 
         backup_conn
             .execute_batch("VACUUM;")
@@ -213,6 +220,48 @@ pub(crate) fn inspect_backup(backup_path: &Path) -> Result<BackupInspectInfo, St
 pub(crate) struct RestoredSnapshot {
     pub(crate) items: Vec<crate::types::ClipboardEntry>,
     pub(crate) slots: [u64; super::QUICK_SLOT_COUNT],
+    pub(crate) tags: super::tags::TagMap,
+}
+
+fn read_backup_tags(conn: &Connection) -> Result<Vec<(i64, String)>, String> {
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM backup_db.sqlite_master
+                            WHERE type = 'table' AND name = 'clipboard_entry_tags')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("检查备份标签表失败: {e}"))?;
+    if !exists {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn
+        .prepare("SELECT entry_id, tag FROM backup_db.clipboard_entry_tags")
+        .map_err(|e| format!("读取备份标签失败: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| format!("遍历备份标签失败: {e}"))?;
+    let mut tags = Vec::new();
+    for row in rows {
+        let (entry_id, raw) = row.map_err(|e| format!("读取备份标签失败: {e}"))?;
+        let parsed = super::tags::parse_tags(&raw).map_err(|_| "备份包含无效标签".to_string())?;
+        tags.extend(parsed.into_iter().map(|tag| (entry_id, tag)));
+    }
+    Ok(tags)
+}
+
+fn insert_restored_tags(conn: &Connection, tags: impl Iterator<Item = (i64, String)>) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare(
+            "INSERT OR IGNORE INTO main.clipboard_entry_tags (entry_id, tag)
+             SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM main.clipboard_history WHERE entry_id = ?1)",
+        )
+        .map_err(|e| format!("准备恢复标签失败: {e}"))?;
+    for (entry_id, tag) in tags {
+        stmt.execute(rusqlite::params![entry_id, tag])
+            .map_err(|e| format!("恢复标签失败: {e}"))?;
+    }
+    Ok(())
 }
 
 type RestoreResult = Result<(usize, Vec<u64>, RestoredSnapshot), String>;
@@ -230,7 +279,8 @@ fn read_restored_snapshot(conn: &Connection, threshold: usize) -> Result<Restore
         return Err("恢复后的历史记录不完整".to_string());
     }
     let slots = super::load_quick_slots(conn).map_err(|()| "读取恢复后的快捷槽位失败".to_string())?;
-    Ok(RestoredSnapshot { items, slots })
+    let tags = super::tags::load_tags(conn).map_err(|()| "读取恢复后的标签失败".to_string())?;
+    Ok(RestoredSnapshot { items, slots, tags })
 }
 
 pub(crate) fn restore_backup_overwrite(
@@ -261,6 +311,8 @@ pub(crate) fn restore_backup_overwrite(
             .map_err(|e| format!("清空撤销记录失败: {e}"))?;
         tx.execute("DELETE FROM main.clipboard_quick_slots", [])
             .map_err(|e| format!("清空当前快捷槽位失败: {e}"))?;
+        tx.execute("DELETE FROM main.clipboard_entry_tags", [])
+            .map_err(|e| format!("清空当前标签失败: {e}"))?;
 
         tx.execute_batch(
             "INSERT INTO main.clipboard_history (
@@ -359,6 +411,7 @@ pub(crate) fn restore_backup_overwrite(
             )
             .map_err(|e| format!("恢复快捷槽位失败: {e}"))?;
         }
+        insert_restored_tags(&tx, read_backup_tags(&tx)?.into_iter())?;
         let restored_favorites: Vec<u64> = {
             let mut stmt = tx
                 .prepare("SELECT entry_id FROM main.clipboard_favorites ORDER BY entry_id")
@@ -480,7 +533,7 @@ pub(crate) fn restore_backup_merge(
         }
 
         let mut newly_added = HashSet::new();
-        let mut slot_remap: HashMap<u64, u64> = HashMap::new();
+        let mut entry_remap: HashMap<u64, u64> = HashMap::new();
 
         struct RawBackupRow {
             entry_id: i64,
@@ -585,7 +638,7 @@ pub(crate) fn restore_backup_merge(
                         merged_fav_set.insert(curr_entry_id as u64);
                     }
                     if item.entry_id > 0 && curr_entry_id > 0 {
-                        slot_remap.insert(item.entry_id as u64, curr_entry_id as u64);
+                        entry_remap.insert(item.entry_id as u64, curr_entry_id as u64);
                     }
                 } else {
                     let mut final_eid = item.entry_id as u64;
@@ -615,7 +668,7 @@ pub(crate) fn restore_backup_merge(
                         merged_fav_set.insert(final_eid);
                     }
                     if item.entry_id > 0 {
-                        slot_remap.insert(item.entry_id as u64, final_eid);
+                        entry_remap.insert(item.entry_id as u64, final_eid);
                     }
                 }
             } else if item.entry_type == 1 {
@@ -649,7 +702,7 @@ pub(crate) fn restore_backup_merge(
                         merged_fav_set.insert(curr_entry_id as u64);
                     }
                     if item.entry_id > 0 && curr_entry_id > 0 {
-                        slot_remap.insert(item.entry_id as u64, curr_entry_id as u64);
+                        entry_remap.insert(item.entry_id as u64, curr_entry_id as u64);
                     }
                 } else {
                     let mut final_eid = item.entry_id as u64;
@@ -688,7 +741,7 @@ pub(crate) fn restore_backup_merge(
                         merged_fav_set.insert(final_eid);
                     }
                     if item.entry_id > 0 {
-                        slot_remap.insert(item.entry_id as u64, final_eid);
+                        entry_remap.insert(item.entry_id as u64, final_eid);
                     }
                 }
             }
@@ -735,12 +788,16 @@ pub(crate) fn restore_backup_merge(
                 .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
                 .map_err(|e| format!("遍历备份快捷槽位失败: {e}"))?;
             for (slot, entry_id) in rows.flatten() {
-                let Some(mapped) = slot_remap.get(&(entry_id as u64)) else { continue };
+                let Some(mapped) = entry_remap.get(&(entry_id as u64)) else { continue };
                 slot_stmt
                     .execute(rusqlite::params![slot, *mapped as i64])
                     .map_err(|e| format!("写入合并快捷槽位失败: {e}"))?;
             }
         }
+
+        insert_restored_tags(&tx, read_backup_tags(&tx)?.into_iter().filter_map(|(entry_id, tag)| {
+            entry_remap.get(&(entry_id as u64)).map(|mapped| (*mapped as i64, tag))
+        }))?;
 
         let removed = super::trim_db_history(&tx, threshold).map_err(|()| "合并后的历史清理失败".to_string())?;
         newly_added.retain(|row_id| !removed.contains(row_id));

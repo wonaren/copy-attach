@@ -10,6 +10,7 @@ struct ItemRowView: View {
     let canToggleQueue: Bool
     let isFavorite: Bool
     let quickSlot: Int?
+    let tags: [String]
     let isEditingRemark: Bool
     @Binding var editingText: String
     let searchQuery: String
@@ -135,6 +136,9 @@ struct ItemRowView: View {
                 }
             }
             Spacer(minLength: 2)
+            if !tags.isEmpty, !isEditingRemark {
+                tagBadges
+            }
             if item.hasCustomLabel {
                 Image(systemName: "tag.fill").accessibilityHidden(true)
                     .font(.system(size: 9.5))
@@ -190,6 +194,31 @@ struct ItemRowView: View {
             isHovering = hovering
             onHoverChange?(hovering, screenRect, moved)
         })
+    }
+
+    private var tagBadges: some View {
+        HStack(spacing: 3) {
+            ForEach(tags.prefix(2), id: \.self) { tag in
+                tagBadge(tag.count > 8 ? tag.prefix(7) + "…" : tag)
+            }
+            if tags.count > 2 {
+                tagBadge("+\(tags.count - 2)")
+            }
+        }
+        .help("标签: \(tags.joined(separator: "、"))")
+        .accessibilityElement()
+        .accessibilityLabel("标签 \(tags.joined(separator: "、"))")
+    }
+
+    private func tagBadge(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundColor(sourceNameColor(isSelected))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(isSelected ? Color.white.opacity(0.18) : theme.popupTagBackground))
     }
 
     private func shortcutBadge(_ label: String) -> some View {
@@ -480,6 +509,7 @@ extension ItemRowView: @preconcurrency Equatable {
         lhs.canToggleQueue == rhs.canToggleQueue &&
         lhs.isFavorite == rhs.isFavorite &&
         lhs.quickSlot == rhs.quickSlot &&
+        lhs.tags == rhs.tags &&
         lhs.isEditingRemark == rhs.isEditingRemark &&
         (!lhs.isEditingRemark || lhs.editingText == rhs.editingText) &&
         lhs.searchQuery == rhs.searchQuery

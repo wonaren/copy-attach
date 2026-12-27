@@ -90,6 +90,7 @@ class ClipboardBackend: ObservableObject {
     }()
     @Published var favoriteIds: Set<Int> = []
     @Published var slotByEntryId: [Int: Int] = [:]
+    @Published private(set) var tagsByEntryId: [Int: [String]] = [:]
     private var pendingQuickSlots: [Int] = []
     private var quickSlotDrainScheduled = false
 
@@ -487,7 +488,7 @@ class ClipboardBackend: ObservableObject {
             defer { clipboard_free_bytes(packed, packedLength) }
 
             let perfDecode = PerfSpan.start("swift", "snapshot.decode")
-            guard let (newItems, favorites, slots) = PackedSnapshot.decodeItems(
+            guard let snapshot = PackedSnapshot.decodeItems(
                 from: UnsafeRawPointer(packed),
                 length: Int(packedLength)
             ) else {
@@ -495,7 +496,7 @@ class ClipboardBackend: ObservableObject {
                 return
             }
             if let span = perfDecode {
-                span.val = Int64(newItems.count)
+                span.val = Int64(snapshot.items.count)
                 span.end()
             }
 
@@ -503,24 +504,25 @@ class ClipboardBackend: ObservableObject {
                 guard let self = self else { return }
                 MainActor.assumeIsolated {
                     guard gen == self.reloadGeneration.withLock({ $0 }) else { return }
-                    self.items = newItems
-                    self.favoriteIds = favorites
-                    self.slotByEntryId = slots
+                    self.items = snapshot.items
+                    self.favoriteIds = snapshot.favoriteIds
+                    self.slotByEntryId = snapshot.slotByEntryId
+                    self.tagsByEntryId = snapshot.tagsByEntryId
                     self.syncQuickSlotTap()
                     if self.itemsGeneration == 0 {
-                        prewarmAppIcons(for: newItems)
+                        prewarmAppIcons(for: snapshot.items)
                     }
                     self.itemsGeneration &+= 1
                     Perf.instant("swift", "list.published")
                     if let span = perfReload {
-                        span.val = Int64(newItems.count)
+                        span.val = Int64(snapshot.items.count)
                         span.end()
                     }
                     if self.popupOpenPerfPending {
                         self.popupOpenPerfPending = false
                         let delta = Perf.nowUs() &- self.popupOpenPerfUs
                         Perf.counter("swift", "popup.first_data_us", Int64(delta))
-                        Perf.counter("swift", "popup.first_data_rows", Int64(newItems.count))
+                        Perf.counter("swift", "popup.first_data_rows", Int64(snapshot.items.count))
                     }
                 }
             }
@@ -672,6 +674,7 @@ class ClipboardBackend: ObservableObject {
         let result = clipboard_delete_by_id(UInt64(entryId)) != 0
         if result {
             favoriteIds.remove(entryId)
+            tagsByEntryId.removeValue(forKey: entryId)
             if slotByEntryId.removeValue(forKey: entryId) != nil {
                 syncQuickSlotTap()
             }
@@ -685,13 +688,12 @@ class ClipboardBackend: ObservableObject {
     }
 
     @discardableResult
-    func selectAndPasteDismissingPopup(at index: Int, asPath: Bool = false, dismiss: () -> Void) -> Bool {
-        guard index < items.count else { return false }
-        let outcome = pasteEntryById(UInt64(items[index].id),
-                                     asPath: asPath,
-                                     dismiss: dismiss,
-                                     perfName: "paste.menu_to_keystroke")
-        return outcome != .entryUnavailable
+    func selectAndPasteDismissingPopup(at index: Int, asPath: Bool = false, dismiss: () -> Void) -> PasteOutcome {
+        guard index < items.count else { return .entryUnavailable }
+        return pasteEntryById(UInt64(items[index].id),
+                              asPath: asPath,
+                              dismiss: dismiss,
+                              perfName: "paste.menu_to_keystroke")
     }
 
     enum PasteOutcome: Equatable {
@@ -768,39 +770,90 @@ class ClipboardBackend: ObservableObject {
             return 0
         }
 
-        var packedLength: Int32 = 0
-        guard let packed = clipboard_snapshot_packed_acquire(&packedLength) else {
+        guard let snapshot = readSnapshot() else {
             errorLog("undoDelete: packed snapshot unavailable after a successful undo")
             return 0
         }
-        guard packedLength > 0 else {
-            clipboard_free_bytes(packed, packedLength)
-            return 0
-        }
-        defer { clipboard_free_bytes(packed, packedLength) }
 
-        guard let (newItems, favorites, slots) = PackedSnapshot.decodeItems(
-            from: UnsafeRawPointer(packed),
-            length: Int(packedLength)
-        ) else {
-            errorLog("undoDelete: packed snapshot decode failed after a successful undo")
-            return 0
-        }
-
-        guard newItems.contains(where: { $0.id == restoredId }) else {
+        guard snapshot.items.contains(where: { $0.id == restoredId }) else {
             errorLog("undoDelete: restored entry \(restoredId) not found in snapshot")
             return 0
         }
 
         clearThumbnailCache()
-        items = newItems
-        favoriteIds = favorites
-        slotByEntryId = slots
-        count = newItems.count
+        publish(snapshot)
+        return restoredId
+    }
+
+    private func readSnapshot() -> PackedSnapshot.Contents? {
+        var packedLength: Int32 = 0
+        guard let packed = clipboard_snapshot_packed_acquire(&packedLength) else { return nil }
+        defer { clipboard_free_bytes(packed, packedLength) }
+        guard packedLength > 0 else { return nil }
+        return PackedSnapshot.decodeItems(from: UnsafeRawPointer(packed), length: Int(packedLength))
+    }
+
+    private func publish(_ snapshot: PackedSnapshot.Contents) {
+        items = snapshot.items
+        favoriteIds = snapshot.favoriteIds
+        slotByEntryId = snapshot.slotByEntryId
+        tagsByEntryId = snapshot.tagsByEntryId
+        count = snapshot.items.count
         itemsGeneration &+= 1
         reloadGeneration.withLock { $0 &+= 1 }
         syncQuickSlotTap()
-        return restoredId
+    }
+
+    struct TextSaveError: Error {
+        let message: String
+
+        init(code: Int32) {
+            switch code {
+            case -1: message = "正文不能为空"
+            case -2: message = "条目不存在或不是文本"
+            case -3: message = "已有相同内容的条目，未保存"
+            case -4: message = "内容包含特殊字符，无法编辑"
+            case -5: message = "标签最多 24 字且不能含控制字符；备注最多 200 字且不能含控制字符"
+            default: message = "保存失败，请重试"
+            }
+        }
+    }
+
+    private func finishTextSave(_ code: Int32, action: String) -> TextSaveError? {
+        guard code > 0 else {
+            errorLog("\(action): backend rejected the change with code \(code) — see Rust log")
+            return TextSaveError(code: code)
+        }
+        if let snapshot = readSnapshot() {
+            publish(snapshot)
+            PasteQueueManager.shared.refreshItems(from: items)
+        } else {
+            errorLog("\(action): saved, but the snapshot is unavailable — reloading")
+            reloadItems()
+        }
+        return nil
+    }
+
+    func createFavoriteText(_ draft: FavoriteTextDraft) -> Result<(entryId: Int, reused: Bool), TextSaveError> {
+        let tags = draft.tags.joined(separator: "\n")
+        guard !(draft.text + draft.remark + tags).utf8.contains(0) else { return .failure(TextSaveError(code: -4)) }
+        var entryId: UInt64 = 0
+        let code = clipboard_create_favorite_text(draft.text, draft.remark, tags, &entryId)
+        if let error = finishTextSave(code, action: "createFavoriteText") { return .failure(error) }
+        return .success((Int(entryId), code == 2))
+    }
+
+    func updateText(entryId: Int, draft: FavoriteTextDraft) -> TextSaveError? {
+        let tags = draft.tags.joined(separator: "\n")
+        guard !(draft.text + draft.remark + tags).utf8.contains(0) else { return TextSaveError(code: -4) }
+        let code = clipboard_update_text_by_id(UInt64(entryId), draft.text, draft.remark, tags)
+        return finishTextSave(code, action: "updateText")
+    }
+
+    func setTags(entryId: Int, tags: [String]) -> TextSaveError? {
+        let joined = tags.joined(separator: "\n")
+        guard !joined.utf8.contains(0) else { return TextSaveError(code: -5) }
+        return finishTextSave(clipboard_set_entry_tags(UInt64(entryId), joined), action: "setTags")
     }
 
     private func readSnapshotItem(_ snap: UnsafeMutableRawPointer, at i: Int32) -> ClipboardItem? {
@@ -910,6 +963,7 @@ class ClipboardBackend: ObservableObject {
         items = []
         favoriteIds = []
         slotByEntryId = [:]
+        tagsByEntryId = [:]
         syncQuickSlotTap()
         itemsGeneration &+= 1
         PasteQueueManager.shared.clear()

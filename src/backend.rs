@@ -502,6 +502,7 @@ pub(crate) struct Backend {
     pub(crate) last_restored_id: Arc<AtomicU64>,
     pub(crate) favorites: Arc<Mutex<HashSet<u64>>>,
     pub(crate) quick_slots: Arc<Mutex<[u64; crate::db::QUICK_SLOT_COUNT]>>,
+    pub(crate) tags: Arc<Mutex<crate::db::tags::TagMap>>,
 }
 
 static BACKEND: OnceLock<Backend> = OnceLock::new();
@@ -525,9 +526,14 @@ pub(crate) fn reload_history_from_db(b: &Backend) -> usize {
             return 0;
         }
     };
+    let Ok(tags) = crate::db::tags::load_tags(&conn) else {
+        crate::error_log!("CopyAttach: reload_history_from_db could not read tags");
+        return 0;
+    };
     let mut hist = b.history.lock().unwrap();
     *hist = loaded;
     *b.quick_slots.lock().unwrap() = slots;
+    *b.tags.lock().unwrap() = tags;
     let count = hist.len();
     mark_history_changed();
 

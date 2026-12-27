@@ -94,7 +94,9 @@ pub(crate) fn search_history(conn: &Connection, query: &str) -> Vec<u64> {
          WHERE id NOT IN (SELECT row_id FROM clipboard_deleted)
            AND (label LIKE ?1 ESCAPE '\\'
                 OR custom_label LIKE ?1 ESCAPE '\\'
-                OR source_name LIKE ?1 ESCAPE '\\')",
+                OR source_name LIKE ?1 ESCAPE '\\'
+                OR entry_id IN (SELECT entry_id FROM clipboard_entry_tags
+                                WHERE tag LIKE ?1 ESCAPE '\\'))",
     ) {
         Ok(s) => s,
         Err(e) => {

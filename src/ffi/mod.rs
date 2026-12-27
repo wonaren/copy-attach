@@ -7,6 +7,7 @@ mod accessors;
 #[cfg_attr(not(test), allow(unused))]
 pub(crate) mod paste;
 mod history;
+mod favorite_text;
 mod stress;
 mod backup;
 
@@ -22,6 +23,8 @@ pub(crate) use accessors::*;
 pub(crate) use paste::*;
 #[allow(unused_imports)]
 pub(crate) use history::*;
+#[allow(unused_imports)]
+pub(crate) use favorite_text::*;
 #[allow(unused_imports)]
 pub(crate) use stress::*;
 #[allow(unused_imports)]

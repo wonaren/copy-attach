@@ -84,11 +84,32 @@ extension HistoryPopupContent {
         guard index < items.count else { return }
         let item = items[index]
         guard let backendIdx = backend.items.firstIndex(where: { $0.id == item.id }) else { return }
-        backend.selectAndPasteDismissingPopup(at: backendIdx, asPath: asPath) {
-            closePreview()
-            onClose()
+        guard let popup = popupWindow, popup.isPinned else {
+            backend.selectAndPasteDismissingPopup(at: backendIdx, asPath: asPath) {
+                closePreview()
+                onClose()
+            }
+            backend.restorePasteTargetFocus(force: true)
+            return
         }
-        backend.restorePasteTargetFocus(force: true)
+        pinnedPasteAnchor = item.id
+        let outcome = backend.selectAndPasteDismissingPopup(at: backendIdx, asPath: asPath) {
+            closePreview()
+            guard PasteDeliveryMode.current != .clipboardOnly else { return }
+            popup.relinquishKey()
+            backend.restorePasteTargetFocus(force: true)
+        }
+        switch outcome {
+        case .pasted:
+            break
+        case .copied:
+            showToast("已复制到剪贴板")
+        case .keystrokeNotDelivered:
+            showToast("⌘V 未送达，内容已在剪贴板", icon: "exclamationmark.triangle.fill")
+        case .entryUnavailable:
+            pinnedPasteAnchor = nil
+            showToast("粘贴失败，请重试", icon: "exclamationmark.triangle.fill")
+        }
     }
 
     func pasteItem(id: Int) {
@@ -113,7 +134,12 @@ extension HistoryPopupContent {
         }
         let outcome = queueManager.startDispensing {
             closePreview()
-            onClose()
+            guard let popup = popupWindow, popup.isPinned else {
+                onClose()
+                backend.restorePasteTargetFocus(force: true)
+                return
+            }
+            popup.relinquishKey()
             backend.restorePasteTargetFocus(force: true)
         }
         switch outcome {

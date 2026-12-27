@@ -286,6 +286,7 @@ fn prepare_paste_impl(
     };
 
     publish_persisted_entry(&mut hist, item, row_id, &removed);
+    crate::db::tags::refresh_after_removal(&db_guard, !removed.is_empty());
     mark_history_changed();
     drop(hist);
     drop(db_guard);

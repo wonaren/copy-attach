@@ -106,7 +106,7 @@ struct HistoryPopupContent: View {
     @AppStorage(HistoryPopupContent.popupBackgroundOpacityKey) private var popupBackgroundOpacity = HistoryPopupContent.popupBackgroundOpacityDefault
     @AppStorage(HistoryPopupContent.menuBarIconKey) private var showMenuBarIcon = true
     @AppStorage(HistoryPopupContent.menuBarHintDismissedKey) private var menuBarHintDismissed = false
-    @State private var mouseSelectedItemId: Int?
+    @State var mouseSelectedItemId: Int?
     @State var showPreview: Bool = false
     @State var previewOpenTask: Task<Void, Never>?
     @State var hoverPreviewEntryId: Int?
@@ -155,6 +155,10 @@ struct HistoryPopupContent: View {
     @Namespace private var selectionNamespace
 
     @State var isDismissing: Bool = false
+    @State private var isPopupPinned = false
+    @State var pinnedPasteAnchor: Int?
+    @State var selectedTag: String?
+    @State var isTextEditorPending = false
 
     @State var toastMessage: String? = nil
     @State var toastIcon: String = "checkmark.circle.fill"
@@ -195,6 +199,7 @@ struct HistoryPopupContent: View {
         let effectiveSearchText: String
         let searchResultsGeneration: Int
         let filterMode: FilterMode
+        let activeTag: String?
         let startOfToday: Date
         let items: [ClipboardItem]
         let sections: [PopupSection]
@@ -210,11 +215,13 @@ struct HistoryPopupContent: View {
 
     private var currentDisplayMemo: DisplayMemo {
         let today = Calendar.current.startOfDay(for: Date())
+        let activeTag = activeTag
         if let memo = displayMemoBox.memo,
            memo.itemsGeneration == backend.itemsGeneration,
            memo.effectiveSearchText == effectiveSearchText,
            memo.searchResultsGeneration == searchResultsGeneration,
            memo.filterMode == filterMode,
+           memo.activeTag == activeTag,
            memo.startOfToday == today {
             return memo
         }
@@ -223,7 +230,10 @@ struct HistoryPopupContent: View {
         if filterMode == .all {
             filtered = base
         } else {
-            filtered = base.filter { matches($0, filterMode: filterMode) }
+            filtered = base.filter { item in
+                matches(item, filterMode: filterMode)
+                    && (activeTag.map { backend.tagsByEntryId[item.id]?.contains($0) == true } ?? true)
+            }
         }
         let sorted: [ClipboardItem]
         if filterMode == .slots {
@@ -270,6 +280,7 @@ struct HistoryPopupContent: View {
                                effectiveSearchText: effectiveSearchText,
                                searchResultsGeneration: searchResultsGeneration,
                                filterMode: filterMode,
+                               activeTag: activeTag,
                                startOfToday: today,
                                items: sorted,
                                sections: sections,
@@ -345,7 +356,7 @@ struct HistoryPopupContent: View {
         restoreContainerFocus()
     }
 
-    private func restoreContainerFocus() {
+    func restoreContainerFocus() {
         let container = selectedIndex > 0
         isSearchFocused = !container
         isContainerFocused = container
@@ -386,6 +397,9 @@ struct HistoryPopupContent: View {
                         .padding(.top, 6)
 
                     filterModeTabs
+                        .padding(.horizontal, 5)
+
+                    tagFilterStrip
                         .padding(.horizontal, 5)
 
                     filterPageContent
@@ -520,6 +534,8 @@ struct HistoryPopupContent: View {
             searchTask?.cancel()
             searchTask = nil
             filterMode = FilterTabOrder.initialSelection
+            selectedTag = nil
+            pinnedPasteAnchor = nil
             pendingFilterMode = nil
             filterSwitchGeneration &+= 1
             showPreview = false
@@ -576,19 +592,31 @@ struct HistoryPopupContent: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: popupWillDismissNotification)) { _ in
             QuickSlotDialWindow.shared.hide()
+            isPopupPinned = false
             closeHoverPreview()
             popupWindow?.animateContentScale(to: 1.04, response: 0.1, damping: 1)
             withAnimation(ReduceMotion.animation(.easeIn(duration: 0.1))) {
                 isDismissing = true
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: popupPinnedResignKeyNotification)) { _ in
+            closePreview()
+            isControlPressed = false
+            isCommandPressed = false
+            isRightCommandPressed = false
+            refreshQuickSlotDial()
+        }
         .onReceive(NotificationCenter.default.publisher(for: popupDidScrollNotification)) { _ in
             closeHoverPreview()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: popupWillMoveNotification)) { _ in
+            closePreview()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
             closeHoverPreview()
         }
         .onReceive(NotificationCenter.default.publisher(for: popupCancelDismissNotification)) { _ in
+            isPopupPinned = popupWindow?.isPinned ?? false
             popupWindow?.animateContentScale(to: 1.0, response: 0.15, damping: 1)
             withAnimation(ReduceMotion.animation(.easeOut(duration: 0.15))) {
                 isDismissing = false
@@ -643,6 +671,12 @@ struct HistoryPopupContent: View {
             refreshQuickSlotDial()
             guard let anchor = pendingQuickSlotAnchor else { return }
             pendingQuickSlotAnchor = nil
+            restoreSelection(anchor)
+        }
+        .onValueChange(of: backend.itemsGeneration) { _, _ in
+            guard let anchor = pinnedPasteAnchor else { return }
+            pinnedPasteAnchor = nil
+            mouseSelectedItemId = anchor
             restoreSelection(anchor)
         }
         .onValueChange(of: showPreview) { _, _ in
@@ -755,7 +789,13 @@ struct HistoryPopupContent: View {
             guard let direction = note.object as? String else { return }
             switchFilterTab(direction: direction)
         }
+        .onValueChange(of: favoriteTags) { _, tags in
+            if let selectedTag, !tags.contains(selectedTag) {
+                self.selectedTag = nil
+            }
+        }
         .onValueChange(of: filterMode) { _, _ in
+            selectedTag = nil
             mouseSelectedItemId = nil
             commitPendingInlineEdit()
             closePreview()
@@ -793,11 +833,7 @@ struct HistoryPopupContent: View {
                     guard !Task.isCancelled else { return [ClipboardItem]() }
                     let perfFilter = PerfSpan.start("swift", "search.filter")
                     let matchIDs = backend.searchIds(query)
-                    let result = items.filter {
-                        matchIDs.contains($0.id) ||
-                        DayGroup.label(for: $0.timestamp)
-                            .localizedCaseInsensitiveContains(query)
-                    }
+                    let result = Self.filterMatches(items, ids: matchIDs, query: query)
                     perfFilter?.val = Int64(result.count)
                     perfFilter?.end()
                     return result
@@ -855,6 +891,20 @@ struct HistoryPopupContent: View {
         }
     }
 
+    nonisolated private static func filterMatches(_ items: [ClipboardItem], ids: Set<Int>, query: String) -> [ClipboardItem] {
+        items.filter {
+            ids.contains($0.id) ||
+            DayGroup.label(for: $0.timestamp)
+                .localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    func refreshSearchResults() {
+        guard !effectiveSearchText.isEmpty else { return }
+        searchResults = Self.filterMatches(backend.items, ids: backend.searchIds(effectiveSearchText), query: effectiveSearchText)
+        searchResultsGeneration &+= 1
+    }
+
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
@@ -908,7 +958,7 @@ struct HistoryPopupContent: View {
         .reportSpotlightFrame(.searchField, active: onboarding.isActive)
     }
 
-    private func emptyMessageView(icon: String, title: String) -> some View {
+    private func emptyMessageView(icon: String, title: String, offersNewText: Bool = false) -> some View {
         VStack(spacing: 12) {
             Spacer()
             Image(systemName: icon)
@@ -917,6 +967,7 @@ struct HistoryPopupContent: View {
             Text(title)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(theme.popupPrimaryText)
+            if offersNewText { newFavoriteTextButton }
             Spacer()
         }
         .transition(.opacity)
@@ -929,10 +980,52 @@ struct HistoryPopupContent: View {
             }
             menuBarHintChip
             updateBadgeButton
+            if filterMode == .favorites {
+                topBarButton(icon: "plus", help: "新建文本") { createFavoriteText() }
+            }
+            popupPinButton
         }
         .padding(.vertical, 2)
+        .background(WindowDragArea())
         .animation(AppleMotion.snappy, value: filterMode)
         .animation(AppleMotion.snappy, value: showsMenuBarHint)
+    }
+
+    private var popupPinButton: some View {
+        topBarButton(icon: isPopupPinned ? "pin.fill" : "pin",
+                     help: isPopupPinned ? "取消临时置顶，失去焦点后自动关闭" : "临时置顶，切换应用或粘贴后保持打开",
+                     isActive: isPopupPinned) {
+            popupWindow?.setPinned(!isPopupPinned)
+            isPopupPinned = popupWindow?.isPinned ?? false
+        }
+        .accessibilityLabel("临时置顶")
+        .accessibilityValue(isPopupPinned ? "已开启" : "已关闭")
+    }
+
+    private func topBarButton(icon: String,
+                              help: String,
+                              isActive: Bool = false,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(isActive ? .white : theme.popupFilterTabInactive)
+                .frame(width: 24, height: 24)
+                .background(isActive ? Color(nsColor: .controlAccentColor) : theme.popupFilterTabBackground,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AppleTactileButtonStyle(scale: 0.92))
+        .focusable(false)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private var showsUpdateBadge: Bool {
+        switch updater.phase {
+        case .downloading, .installing: return true
+        default: return updateBadge.latestVersion != nil
+        }
     }
 
     private var showsMenuBarHint: Bool {
@@ -944,6 +1037,7 @@ struct HistoryPopupContent: View {
         if showsMenuBarHint {
             MenuBarHintChip(
                 help: "CopyAttach 的菜单栏图标已关闭，点击「恢复」即可重新显示；也可以在偏好设置 → 通用中调整",
+                isCompact: showsUpdateBadge,
                 onRestore: restoreMenuBarIcon,
                 onDismiss: dismissMenuBarHint
             )
@@ -1009,7 +1103,7 @@ struct HistoryPopupContent: View {
         if displayItems.isEmpty && !effectiveSearchText.isEmpty {
             emptyMessageView(icon: "magnifyingglass", title: "无匹配结果")
         } else if displayItems.isEmpty && filterMode == .favorites {
-            emptyMessageView(icon: "star.slash", title: "暂无收藏")
+            emptyMessageView(icon: "star.slash", title: "暂无收藏", offersNewText: true)
         } else if displayItems.isEmpty && filterMode == .slots {
             emptyMessageView(icon: "command.square", title: "暂无快捷槽位")
         } else if displayItems.isEmpty && filterMode == .image {
@@ -1104,6 +1198,7 @@ struct HistoryPopupContent: View {
                                     canToggleQueue: canToggleQueue,
                                     isFavorite: backend.favoriteIds.contains(item.id),
                                     quickSlot: backend.slotByEntryId[item.id],
+                                    tags: backend.tagsByEntryId[item.id] ?? [],
                                     isEditingRemark: editingItemId == item.id,
                                     editingText: $editingText,
                                     searchQuery: effectiveSearchText,
@@ -1292,19 +1387,23 @@ struct HistoryPopupContent: View {
                     .font(.system(size: 10, weight: .semibold))
             }
             .foregroundColor(Color(nsColor: .controlAccentColor))
+            .allowsHitTesting(false)
 
             Spacer()
 
-            if queueManager.hasItems {
-                Text("拖拽发送")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundColor(theme.popupPrimaryText)
-                Text("·")
+            Group {
+                if queueManager.hasItems {
+                    Text("拖拽发送")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(theme.popupPrimaryText)
+                    Text("·")
+                        .foregroundColor(theme.popupMutedText)
+                }
+                Text("单击行或 ⌘C 勾选")
+                    .font(.system(size: 9.5))
                     .foregroundColor(theme.popupMutedText)
             }
-            Text("单击行或 ⌘C 勾选")
-                .font(.system(size: 9.5))
-                .foregroundColor(theme.popupMutedText)
+            .allowsHitTesting(false)
             queueBarButton(title: "开始",
                            icon: "play.fill",
                            primary: true,
@@ -1322,6 +1421,7 @@ struct HistoryPopupContent: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
+        .background(WindowDragArea())
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(Color(nsColor: .controlAccentColor).opacity(0.12))
@@ -1416,6 +1516,7 @@ struct HistoryPopupContent: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
+        .overlay(WindowDragArea())
     }
 
     private func shortcutHint(key: String, label: String) -> some View {
@@ -1442,6 +1543,7 @@ struct HistoryPopupContent: View {
             Text("复制文本或图片后将自动出现在这里")
                 .font(.system(size: 12))
                 .foregroundColor(theme.popupMutedText)
+            newFavoriteTextButton
             if showsMenuBarHint {
                 menuBarHintChip
                     .padding(.top, 4)

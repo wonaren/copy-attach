@@ -252,6 +252,7 @@ pub extern "C" fn clipboard_set_cleanup_threshold(threshold: i32) -> c_int {
     b.cleanup_threshold.store(t, Ordering::Relaxed);
     if !removed.is_empty() {
         hist.retain(|entry| !removed.contains(&entry.db_id()));
+        crate::db::tags::refresh_after_removal(&conn, true);
         crate::backend::mark_history_changed();
     }
     1

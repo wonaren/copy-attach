@@ -308,6 +308,11 @@ fn keep_newest_row(conn: &Connection, rows: &[(i64, i64)]) -> Result<(), rusqlit
     };
     for &(row_id, entry_id) in &rows[1..] {
         if entry_id != survivor_entry_id {
+            conn.execute(
+                "INSERT OR IGNORE INTO clipboard_entry_tags (entry_id, tag)
+                 SELECT ?1, tag FROM clipboard_entry_tags WHERE entry_id = ?2",
+                rusqlite::params![survivor_entry_id, entry_id],
+            )?;
             if conn.query_row(
                 "SELECT COUNT(*) FROM clipboard_favorites WHERE entry_id = ?1",
                 rusqlite::params![entry_id],
@@ -411,8 +416,9 @@ pub(crate) fn soft_delete_row(conn: &Connection, db_id: i64) -> Result<u64, ()> 
         }
     };
     conn.execute(
-        "INSERT INTO clipboard_deleted (row_id, entry_id, deleted_at, was_favorite, was_slot)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO clipboard_deleted (row_id, entry_id, deleted_at, was_favorite, was_slot, was_tags)
+         VALUES (?1, ?2, ?3, ?4, ?5,
+                 COALESCE((SELECT group_concat(tag, char(10)) FROM clipboard_entry_tags WHERE entry_id = ?2), ''))",
         rusqlite::params![db_id, entry_id, stamp, was_favorite, was_slot],
     )
     .map_err(|e| {
@@ -424,6 +430,13 @@ pub(crate) fn soft_delete_row(conn: &Connection, db_id: i64) -> Result<u64, ()> 
     )
     .map_err(|e| {
         crate::error_log!("CopyAttach: failed to release the quick slot of deleted entry {entry_id}: {e}");
+    })?;
+    conn.execute(
+        "DELETE FROM clipboard_entry_tags WHERE entry_id = ?1",
+        rusqlite::params![entry_id],
+    )
+    .map_err(|e| {
+        crate::error_log!("CopyAttach: failed to release the tags of deleted entry {entry_id}: {e}");
     })?;
     Ok(entry_id as u64)
 }

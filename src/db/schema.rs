@@ -154,6 +154,14 @@ pub(crate) fn ensure_history_table(conn: &Connection) -> Result<(), rusqlite::Er
     )?;
 
     conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS clipboard_entry_tags (
+             entry_id INTEGER NOT NULL,
+             tag      TEXT NOT NULL,
+             PRIMARY KEY (entry_id, tag)
+         ) WITHOUT ROWID;"
+    )?;
+
+    conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_history_type_hash
          ON clipboard_history(entry_type, hash);"
     )?;
@@ -174,7 +182,8 @@ pub(crate) fn ensure_history_table(conn: &Connection) -> Result<(), rusqlite::Er
              entry_id    INTEGER NOT NULL,
              deleted_at  INTEGER NOT NULL,
              was_favorite INTEGER NOT NULL DEFAULT 0,
-             was_slot    INTEGER NOT NULL DEFAULT 0
+             was_slot    INTEGER NOT NULL DEFAULT 0,
+             was_tags    TEXT NOT NULL DEFAULT ''
          );
          CREATE INDEX IF NOT EXISTS idx_deleted_stamp
              ON clipboard_deleted(deleted_at DESC);"
@@ -187,6 +196,18 @@ pub(crate) fn ensure_history_table(conn: &Connection) -> Result<(), rusqlite::Er
             .is_ok();
         if !has_column {
             crate::error_log!("CopyAttach: failed to add was_slot column: {e}");
+            return Err(e);
+        }
+    }
+
+    if let Err(e) = conn.execute_batch(
+        "ALTER TABLE clipboard_deleted ADD COLUMN was_tags TEXT NOT NULL DEFAULT '';"
+    ) {
+        let has_column: bool = conn
+            .prepare("SELECT was_tags FROM clipboard_deleted LIMIT 0")
+            .is_ok();
+        if !has_column {
+            crate::error_log!("CopyAttach: failed to add was_tags column: {e}");
             return Err(e);
         }
     }
@@ -214,6 +235,17 @@ pub(crate) fn ensure_history_table(conn: &Connection) -> Result<(), rusqlite::Er
          CREATE TRIGGER clipboard_fts_ad AFTER DELETE ON clipboard_history
          WHEN old.text IS NOT NULL BEGIN
              DELETE FROM clipboard_fts WHERE rowid = old.id;
+         END;
+         DROP TRIGGER IF EXISTS clipboard_fts_au;
+         CREATE TRIGGER clipboard_fts_au AFTER UPDATE OF text ON clipboard_history BEGIN
+             DELETE FROM clipboard_fts WHERE rowid = old.id;
+             INSERT INTO clipboard_fts(rowid, text)
+                 SELECT new.id, new.text
+                 WHERE new.text IS NOT NULL AND length(new.text) <= {fts_cap};
+         END;
+         CREATE TRIGGER IF NOT EXISTS clipboard_entry_tags_ad AFTER DELETE ON clipboard_history
+         WHEN NOT EXISTS (SELECT 1 FROM clipboard_history WHERE entry_id = old.entry_id) BEGIN
+             DELETE FROM clipboard_entry_tags WHERE entry_id = old.entry_id;
          END;",
         fts_cap = FTS_MAX_INDEXED_TEXT_LEN,
     );

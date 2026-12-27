@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MenuBarHintChip: View {
     let help: String
+    var isCompact = false
     let onRestore: () -> Void
     let onDismiss: () -> Void
 
@@ -22,11 +23,13 @@ struct MenuBarHintChip: View {
                     Image(systemName: "menubar.rectangle")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(accent)
-                    Text("恢复菜单栏")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(theme.popupPrimaryText)
-                        .lineLimit(1)
-                        .fixedSize()
+                    if !isCompact {
+                        Text("恢复菜单栏")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(theme.popupPrimaryText)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                 }
                 .contentShape(Rectangle())
             }

@@ -104,6 +104,7 @@ pub extern "C" fn clipboard_restore_backup_overwrite(
     let Ok(mut hist) = b.history.lock() else { return -2 };
     let Ok(mut favorites) = b.favorites.lock() else { return -2 };
     let Ok(mut slots) = b.quick_slots.lock() else { return -2 };
+    let Ok(mut tags) = b.tags.lock() else { return -2 };
 
     let threshold = b.cleanup_threshold.load(Ordering::Relaxed);
     match restore_backup_overwrite(&mut conn, path, threshold) {
@@ -111,6 +112,7 @@ pub extern "C" fn clipboard_restore_backup_overwrite(
             *hist = snapshot.items;
             *favorites = fav_ids.iter().copied().collect();
             *slots = snapshot.slots;
+            *tags = snapshot.tags;
 
             let max_loaded = hist.iter().map(|e| e.entry_id()).max().unwrap_or(0);
             let watermark = entry_id_watermark(&conn);
@@ -174,6 +176,7 @@ pub extern "C" fn clipboard_restore_backup_merge(
     let Ok(mut hist) = b.history.lock() else { return -2 };
     let Ok(mut favorites) = b.favorites.lock() else { return -2 };
     let Ok(mut slots) = b.quick_slots.lock() else { return -2 };
+    let Ok(mut tags) = b.tags.lock() else { return -2 };
 
     let threshold = b.cleanup_threshold.load(Ordering::Relaxed);
     match restore_backup_merge(&mut conn, path, threshold) {
@@ -181,6 +184,7 @@ pub extern "C" fn clipboard_restore_backup_merge(
             *hist = snapshot.items;
             *favorites = merged_fav_ids.iter().copied().collect();
             *slots = snapshot.slots;
+            *tags = snapshot.tags;
 
             let max_loaded = hist.iter().map(|e| e.entry_id()).max().unwrap_or(0);
             let watermark = entry_id_watermark(&conn);

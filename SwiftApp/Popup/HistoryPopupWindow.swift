@@ -19,6 +19,7 @@ class HistoryPopupWindow: NSPanel {
     }
 
     var isPresentingModalPanel = false
+    private(set) var isPinned = false
     private var mouseUpWatcher: Timer?
     private var postDragClickMonitor: Any?
     private var closeGuaranteeTimer: Timer?
@@ -206,7 +207,29 @@ class HistoryPopupWindow: NSPanel {
         debugLog("positionForPresentation: frame=(\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width))x\(Int(frame.height))) locateMs=\(locateMs) enabled=\(enabled) pid=\(ClipboardBackend.shared.pasteTargetProcessID ?? -1) caret=\(anchor.map { "(\(Int($0.rect.minX)),\(Int($0.rect.minY)),\(Int($0.rect.width))x\(Int($0.rect.height))) \($0.source)" } ?? "none") mode=\(mode)")
     }
 
+    func setPinned(_ pinned: Bool) {
+        guard isPinned != pinned, isOpenOrOpening else { return }
+        isPinned = pinned
+        awaitingPostDragInteraction = false
+        removePostDragClickMonitor()
+        debugLog("HistoryPopupWindow: pinned=\(pinned)")
+        if !pinned, !isKeyWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func relinquishKey() {
+        guard isKeyWindow else { return }
+        let behavior = animationBehavior
+        animationBehavior = .none
+        orderOut(nil)
+        orderFrontRegardless()
+        animationBehavior = behavior
+    }
+
     func beginItemDrag() {
+        if parkedSide == nil { anchorOrigin = frame.origin }
         itemDragInProgress = true
         awaitingPostDragInteraction = false
         removePostDragClickMonitor()
@@ -402,6 +425,7 @@ class HistoryPopupWindow: NSPanel {
     }
 
     @objc private func didBecomeKey(_ notification: Notification) {
+        QuickSlotEventTap.shared.popupOpen = true
         awaitingPostDragInteraction = false
         removePostDragClickMonitor()
         popupHostingView?.resyncCommandSides()
@@ -416,6 +440,12 @@ class HistoryPopupWindow: NSPanel {
     @objc private func didResignKey(_ notification: Notification) {
         if isPresentingModalPanel {
             debugLog("Popup resigned key for a modal panel; retaining popup")
+            return
+        }
+        if isPinned {
+            debugLog("Popup resigned key while pinned; retaining popup")
+            QuickSlotEventTap.shared.popupOpen = false
+            NotificationCenter.default.post(name: popupPinnedResignKeyNotification, object: nil)
             return
         }
         if itemDragInProgress || awaitingPostDragInteraction {
@@ -471,10 +501,14 @@ class HistoryPopupWindow: NSPanel {
 
         let batchActive = BatchDragController.shared.isActive
         if batchActive {
+            if isPinned { relinquishKey() }
             BatchDragController.shared.dragEnded(at: NSEvent.mouseLocation, popupFrame: self.frame)
         }
 
-        if Self.continuousDragEnabled && !batchActive {
+        if isPinned {
+            debugLog("Drag ended while pinned; retaining popup")
+            if parkedSide != nil { restoreFromParking() }
+        } else if Self.continuousDragEnabled && !batchActive {
             if parkedSide != nil {
                 debugLog("Drag ended; restoring popup to center")
                 restoreFromParking()
@@ -555,6 +589,10 @@ class HistoryPopupWindow: NSPanel {
     func closeWithAnimation() {
         guard lifecycleState != .closing && lifecycleState != .closed else { return }
         lifecycleState = .closing
+        if isPinned {
+            debugLog("closeWithAnimation: clearing pin")
+            isPinned = false
+        }
 
         let preview = previewPanel
 
@@ -620,6 +658,7 @@ class HistoryPopupWindow: NSPanel {
     override func close() {
         let perfClose = PerfSpan.start("swift", "popup.close")
         lifecycleState = .closed
+        isPinned = false
         if let token = previewSessionToken {
             ImageDecode.endPreviewSession(token)
             previewSessionToken = nil

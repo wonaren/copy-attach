@@ -15,6 +15,7 @@ mod backup;
 mod soft_delete;
 mod soft_delete_real;
 mod quick_slots;
+mod favorite_text;
 
 static SHARED_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

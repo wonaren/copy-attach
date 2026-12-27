@@ -162,6 +162,9 @@ fn clipboard_init_inner(threshold: Option<c_int>, legacy_favorites: &[u64]) -> c
             return INIT_RETRYABLE;
         }
     };
+    if let Err(()) = crate::db::tags::prune_orphan_tags(&conn) {
+        crate::error_log!("CopyAttach: orphan-tag cleanup failed; stale tags may linger");
+    }
     let favorites_set = match crate::db::load_favorites(&conn) {
         Ok(set) => set,
         Err(()) => {
@@ -174,6 +177,10 @@ fn clipboard_init_inner(threshold: Option<c_int>, legacy_favorites: &[u64]) -> c
         crate::error_log!("CopyAttach: startup trim failed; retrying initialization");
         return INIT_RETRYABLE;
     }
+    let Ok(tag_map) = crate::db::tags::load_tags(&conn) else {
+        crate::error_log!("CopyAttach: tags unreadable; init retryable");
+        return INIT_RETRYABLE;
+    };
     let saved = load_history_from_db(&conn, startup_threshold);
 
     {
@@ -227,6 +234,7 @@ fn clipboard_init_inner(threshold: Option<c_int>, legacy_favorites: &[u64]) -> c
         last_restored_id: Arc::clone(&last_restored_id),
         favorites: Arc::clone(&favorites),
         quick_slots: Arc::clone(&quick_slots),
+        tags: Arc::new(Mutex::new(tag_map)),
     };
 
     if set_backend(backend).is_err() {

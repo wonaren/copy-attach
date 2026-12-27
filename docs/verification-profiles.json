@@ -143,6 +143,28 @@
       "acceptance": "快速交错开合、Esc 分层、失焦、锚点和单实例守卫",
       "scenario": "popup"
     },
+    "弹窗拖动与临时置顶": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf"
+      ],
+      "rounds": 8,
+      "acceptance": "拖动空白区移动弹窗，置顶后在 TextEdit 连续点贴，确认焦点归还、弹窗保持和关闭后复位",
+      "scenario": "manual"
+    },
+    "标签与收藏文本编辑": {
+      "suites": [],
+      "evidence": [
+        "screenshot",
+        "log",
+        "perf"
+      ],
+      "rounds": 8,
+      "acceptance": "新建、编辑、贴标签、筛选和搜索，确认重启、撤销和备份恢复后保留",
+      "scenario": "manual"
+    },
     "钉图": {
       "suites": [],
       "evidence": [

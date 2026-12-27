@@ -3,6 +3,7 @@ use std::ffi::{c_char, c_int, c_longlong};
 
 use super::to_ffi_cstring;
 use crate::backend::try_backend;
+use crate::db::tags::TagMap;
 use crate::types::ClipboardEntry;
 
 pub(crate) struct SnapshotRow {
@@ -68,8 +69,8 @@ pub extern "C" fn clipboard_snapshot_acquire() -> *mut Snapshot {
 }
 
 pub(crate) const PACKED_SNAPSHOT_MAGIC: &[u8; 4] = b"CSNP";
-pub(crate) const PACKED_SNAPSHOT_VERSION: u32 = 3;
-pub(crate) const PACKED_ROW_HEADER_LEN: usize = 60;
+pub(crate) const PACKED_SNAPSHOT_VERSION: u32 = 4;
+pub(crate) const PACKED_ROW_HEADER_LEN: usize = 64;
 
 pub(crate) const PACKED_ROW_FLAG_FAVORITE: u32 = 1;
 pub(crate) const PACKED_ROW_FLAG_QUICK_SLOT_SHIFT: u32 = 1;
@@ -137,14 +138,32 @@ fn push_image_label(out: &mut Vec<u8>, width: u32, height: u32) {
     out.extend_from_slice(b")");
 }
 
+fn entry_tags<'a>(tags: &'a TagMap, entry: &ClipboardEntry) -> &'a [String] {
+    tags.get(&entry.entry_id()).map_or(&[], Vec::as_slice)
+}
+
+fn joined_tags_len(tags: &[String]) -> usize {
+    tags.iter().map(String::len).sum::<usize>() + tags.len().saturating_sub(1)
+}
+
+fn push_joined_tags(out: &mut Vec<u8>, tags: &[String]) {
+    for (index, tag) in tags.iter().enumerate() {
+        if index > 0 {
+            out.push(b'\n');
+        }
+        out.extend_from_slice(tag.as_bytes());
+    }
+}
+
 pub(crate) fn encode_snapshot_packed(
     hist: &[ClipboardEntry],
     favorites: &HashSet<u64>,
     quick_slots: &[u64; crate::db::QUICK_SLOT_COUNT],
+    tags: &TagMap,
 ) -> Vec<u8> {
     let mut total = 16usize;
     for entry in hist {
-        total += PACKED_ROW_HEADER_LEN;
+        total += PACKED_ROW_HEADER_LEN + joined_tags_len(entry_tags(tags, entry));
         match entry {
             ClipboardEntry::Text {
                 label,
@@ -200,6 +219,7 @@ pub(crate) fn encode_snapshot_packed(
                 push_u32(&mut out, source_bundle_id.len() as u32);
                 push_u32(&mut out, preview.len() as u32);
                 push_u32(&mut out, row_flags(entry, favorites, quick_slots));
+                push_u32(&mut out, joined_tags_len(entry_tags(tags, entry)) as u32);
                 out.extend_from_slice(custom_label.as_bytes());
                 out.extend_from_slice(label.as_bytes());
                 out.extend_from_slice(source_name.as_bytes());
@@ -230,12 +250,14 @@ pub(crate) fn encode_snapshot_packed(
                 push_u32(&mut out, source_bundle_id.len() as u32);
                 push_u32(&mut out, 0);
                 push_u32(&mut out, row_flags(entry, favorites, quick_slots));
+                push_u32(&mut out, joined_tags_len(entry_tags(tags, entry)) as u32);
                 out.extend_from_slice(custom_label.as_bytes());
                 push_image_label(&mut out, *width, *height);
                 out.extend_from_slice(source_name.as_bytes());
                 out.extend_from_slice(source_bundle_id.as_bytes());
             }
         }
+        push_joined_tags(&mut out, entry_tags(tags, entry));
     }
 
     debug_assert_eq!(out.len(), total);
@@ -264,8 +286,16 @@ pub extern "C" fn clipboard_snapshot_packed_acquire(out_len: *mut c_int) -> *mut
             return std::ptr::null_mut();
         }
     };
+    let tags = match b.tags.lock() {
+        Ok(t) => t,
+        Err(e) => {
+            crate::error_log!("CopyAttach: tags mutex poisoned in snapshot: {e}");
+            return std::ptr::null_mut();
+        }
+    };
     let visible = crate::history::visible_history(&hist);
-    let packed = encode_snapshot_packed(visible, &favorites, &quick_slots);
+    let packed = encode_snapshot_packed(visible, &favorites, &quick_slots, &tags);
+    drop(tags);
     let rows = visible.len();
     if let Some(mut span) = perf {
         span.val = Some(rows as i64);
@@ -497,7 +527,9 @@ mod tests {
         let favorites: HashSet<u64> = [9u64].into_iter().collect();
         let mut quick_slots = [0u64; crate::db::QUICK_SLOT_COUNT];
         quick_slots[2] = 7;
-        let packed = encode_snapshot_packed(&hist, &favorites, &quick_slots);
+        let packed = encode_snapshot_packed(
+            &hist, &favorites, &quick_slots, &TagMap::from([(7, vec!["工作".to_string(), "模板".to_string()])]),
+        );
 
         assert_eq!(&packed[0..4], b"CSNP");
         assert_eq!(read_u32(&packed, 4), PACKED_SNAPSHOT_VERSION);
@@ -527,7 +559,10 @@ mod tests {
             &packed[span..span + preview_len],
             "head……tail\u{0}with nul".as_bytes()
         );
-        at = span + preview_len;
+        span += preview_len;
+        let tags_len = read_u32(&packed, at + 60) as usize;
+        assert_eq!(&packed[span..span + tags_len], "工作\n模板".as_bytes());
+        at = span + tags_len;
 
         assert_eq!(read_i32(&packed, at), 1);
         assert_eq!(read_i64(&packed, at + 4), 9);
@@ -542,6 +577,7 @@ mod tests {
             PACKED_ROW_FLAG_FAVORITE,
             "image row must carry the favorite flag"
         );
+        assert_eq!(read_u32(&packed, at + 60), 0);
         let label_len = read_u32(&packed, at + 40) as usize;
         span = at + PACKED_ROW_HEADER_LEN;
         assert_eq!(
@@ -555,7 +591,7 @@ mod tests {
 
     #[test]
     fn packed_snapshot_empty_history_has_only_header() {
-        let packed = encode_snapshot_packed(&[], &HashSet::new(), &[0u64; crate::db::QUICK_SLOT_COUNT]);
+        let packed = encode_snapshot_packed(&[], &HashSet::new(), &[0u64; crate::db::QUICK_SLOT_COUNT], &TagMap::new());
         assert_eq!(packed.len(), 16);
         assert_eq!(&packed[0..4], b"CSNP");
         assert_eq!(read_u32(&packed, 8), 0);
@@ -588,13 +624,13 @@ mod tests {
 
         let start = std::time::Instant::now();
         for _ in 0..iterations {
-            std::hint::black_box(encode_snapshot_packed(&hist, &HashSet::new(), &[0u64; crate::db::QUICK_SLOT_COUNT]));
+            std::hint::black_box(encode_snapshot_packed(&hist, &HashSet::new(), &[0u64; crate::db::QUICK_SLOT_COUNT], &TagMap::new()));
         }
         let packed_avg_us = start.elapsed().as_nanos() as f64 / iterations as f64 / 1000.0;
 
         println!(
             "snapshot build: old per-row {old_avg_us:.1} us vs packed {packed_avg_us:.1} us, packed bytes {}",
-            encode_snapshot_packed(&hist, &HashSet::new(), &[0u64; crate::db::QUICK_SLOT_COUNT]).len()
+            encode_snapshot_packed(&hist, &HashSet::new(), &[0u64; crate::db::QUICK_SLOT_COUNT], &TagMap::new()).len()
         );
     }
 }

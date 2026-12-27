@@ -297,6 +297,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             presentDatabaseUnusableDialog()
             return
         }
+        if popup.isPresentingModalPanel {
+            debugLog("togglePopup: a modal panel is open; keeping the popup")
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         if PasteQueueManager.shared.status == .dispensing {
             debugLog("togglePopup: leaving the paste queue before showing history")
             PasteQueueManager.shared.cancel()

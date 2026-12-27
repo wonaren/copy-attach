@@ -98,6 +98,12 @@ final class PasteQueueManager: ObservableObject {
         }
     }
 
+    func refreshItems(from items: [ClipboardItem]) {
+        guard !queueItems.isEmpty else { return }
+        let latest = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        queueItems = queueItems.map { latest[$0.id] ?? $0 }
+    }
+
     func remove(id: Int) {
         guard let existingIdx = queueItems.firstIndex(where: { $0.id == id }) else { return }
         queueItems.remove(at: existingIdx)

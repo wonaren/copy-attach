@@ -244,6 +244,7 @@ class PreviewWindow: NSPanel {
 
     private struct TextHeightCacheKey: Hashable {
         let entryId: Int
+        let textHash: Int
         let width: Int
         let maxHeight: Int
     }
@@ -749,6 +750,7 @@ class PreviewWindow: NSPanel {
         maxHeight: CGFloat
     ) -> CGFloat {
         let key = TextHeightCacheKey(entryId: entryId,
+                                     textHash: text.hashValue,
                                      width: Int(width.rounded()),
                                      maxHeight: Int(maxHeight.rounded()))
         if let cached = textHeightCache[key] { return cached }

@@ -151,6 +151,7 @@ fn persist_image_phase2(job: ImagePhase2Job) {
     ) {
         Ok((row_id, removed)) => {
             publish_persisted_entry(&mut hist, item, row_id, &removed);
+            crate::db::tags::refresh_after_removal(&conn, !removed.is_empty());
             crate::backend::mark_history_changed();
             crate::backend::IMAGE_ENCODING_COUNTER.fetch_add(1, Ordering::Relaxed);
         }
@@ -179,6 +180,7 @@ fn persist_captured_text(
     ) {
         Ok((row_id, removed)) => {
             publish_persisted_entry(&mut hist, item, row_id, &removed);
+            crate::db::tags::refresh_after_removal(&conn, !removed.is_empty());
             crate::backend::mark_history_changed();
             crate::backend::mark_captured();
             crate::perf::perf_instant("rust", "capture.text", Some("text"));

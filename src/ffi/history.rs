@@ -24,6 +24,7 @@ pub extern "C" fn clipboard_clear_history() -> c_int {
         tx.execute("DELETE FROM clipboard_history", [])?;
         tx.execute("DELETE FROM clipboard_favorites", [])?;
         tx.execute("DELETE FROM clipboard_quick_slots", [])?;
+        tx.execute("DELETE FROM clipboard_entry_tags", [])?;
         tx.execute("DELETE FROM clipboard_deleted", [])?;
         tx.commit()
     })();
@@ -36,6 +37,9 @@ pub extern "C" fn clipboard_clear_history() -> c_int {
     }
     if let Ok(mut slots) = b.quick_slots.lock() {
         *slots = [0u64; crate::db::QUICK_SLOT_COUNT];
+    }
+    if let Ok(mut tags) = b.tags.lock() {
+        tags.clear();
     }
     hist.clear();
     crate::backend::mark_history_changed();
@@ -146,6 +150,9 @@ pub extern "C" fn clipboard_delete_by_id(entry_id: u64) -> c_int {
                 *slot = 0;
             }
         }
+    }
+    if let Ok(mut tags) = b.tags.lock() {
+        tags.remove(&row_entry_id);
     }
     {
         let mut hist = b.history.lock().unwrap();
@@ -460,6 +467,9 @@ pub extern "C" fn clipboard_undo_delete() -> c_int {
         Ok(rows) => rows,
         Err(()) => return 0,
     };
+    if crate::db::tags::restore_deleted_tags(&tx, old_row_id, entry_id).is_err() {
+        return 0;
+    }
     if let Err(e) = tx.execute(
         "DELETE FROM clipboard_deleted WHERE row_id = ?1",
         rusqlite::params![old_row_id],
@@ -514,6 +524,10 @@ pub extern "C" fn clipboard_undo_delete() -> c_int {
             return 0;
         }
     };
+    let Ok(tags_after) = crate::db::tags::load_tags(&tx) else {
+        crate::error_log!("CopyAttach: undo could not read back tags for entry {entry_id}; rolling back");
+        return 0;
+    };
     let restored_entry = match load_live_entry_by_row(&tx, new_row_id) {
         Some(e) => e,
         None => {
@@ -524,6 +538,7 @@ pub extern "C" fn clipboard_undo_delete() -> c_int {
     let Ok(mut hist) = b.history.lock() else { return 0 };
     let Ok(mut favorites) = b.favorites.lock() else { return 0 };
     let Ok(mut slots) = b.quick_slots.lock() else { return 0 };
+    let Ok(mut tags) = b.tags.lock() else { return 0 };
     if let Err(e) = tx.commit() {
         crate::error_log!("CopyAttach: failed to commit undo of entry {entry_id}: {e}");
         return 0;
@@ -531,6 +546,7 @@ pub extern "C" fn clipboard_undo_delete() -> c_int {
     let restored_favorite = favorites_after.contains(&entry_id);
     *favorites = favorites_after;
     *slots = slots_after;
+    *tags = tags_after;
     crate::history::publish_persisted_entry(&mut hist, restored_entry, new_row_id, &removed);
     b.last_restored_id.store(entry_id, Ordering::SeqCst);
     crate::backend::mark_history_changed();
@@ -792,6 +808,7 @@ pub extern "C" fn clipboard_trim_oldest_percent(percent: i32) -> c_int {
     let Ok(removed) = crate::db::trim_db_history_by_percent(&conn, percent.min(100)) else { return 0 };
     if !removed.is_empty() {
         hist.retain(|entry| !removed.contains(&entry.db_id()));
+        crate::db::tags::refresh_after_removal(&conn, true);
         crate::backend::mark_history_changed();
     }
     removed.len() as c_int

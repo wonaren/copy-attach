@@ -92,6 +92,16 @@ extension HistoryPopupContent {
             guard let idx = self.currentIndex(of: item.id) else { return }
             self.startInlineEditing(for: self.displayItems[idx])
         }
+        if item.isText {
+            addContextMenuItem(to: menu, title: "编辑内容…", symbol: "square.and.pencil") {
+                guard let idx = self.currentIndex(of: item.id) else { return }
+                self.editText(of: self.displayItems[idx])
+            }
+        }
+        let tagParent = NSMenuItem(title: "标签…", action: nil, keyEquivalent: "")
+        tagParent.image = NSImage(systemSymbolName: "tag", accessibilityDescription: "标签")
+        tagParent.submenu = tagMenu(for: item)
+        menu.addItem(tagParent)
         let boundSlot = backend.slotByEntryId[item.id]
         let slotMenu = NSMenu()
         slotMenu.autoenablesItems = false

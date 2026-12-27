@@ -21,6 +21,8 @@ let popupCancelDismissNotification = Notification.Name("PopupCancelDismiss")
 let queueToggleNotification = Notification.Name("PopupQueueTogglePressed")
 let pinKeyNotification = Notification.Name("PopupPinKeyPressed")
 let popupDidScrollNotification = Notification.Name("PopupDidScroll")
+let popupPinnedResignKeyNotification = Notification.Name("PopupPinnedResignKey")
+let popupWillMoveNotification = Notification.Name("PopupWillMove")
 
 struct PopupContextMenuRequest {
     let entryId: Int?
@@ -38,6 +40,8 @@ class PopupHostingView: NSHostingView<AnyView> {
     override var acceptsFirstResponder: Bool { true }
 
     override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -58,6 +62,7 @@ class PopupHostingView: NSHostingView<AnyView> {
     private var leftCommandDown = false
     private var rightCommandDown = false
 
+    var swipeSuppressed = false
     private var swipeMonitor: Any?
     private var swipeAccumX: CGFloat = 0
     private var swipeAccumY: CGFloat = 0
@@ -122,6 +127,7 @@ class PopupHostingView: NSHostingView<AnyView> {
             guard event.keyCode == 123 || event.keyCode == 124 else { return event }
             guard let self = self,
                   !self.isMenuTracking,
+                  self.window?.isKeyWindow == true,
                   let textView = self.window?.firstResponder as? NSTextView,
                   textView.isEditable,
                   textView.string.isEmpty else { return event }
@@ -206,6 +212,11 @@ class PopupHostingView: NSHostingView<AnyView> {
 
         if event.phase == .began || event.momentumPhase == .began || event.phase == [] {
             NotificationCenter.default.post(name: popupDidScrollNotification, object: nil)
+        }
+
+        if swipeSuppressed {
+            resetSwipeTracking()
+            return event
         }
 
         guard event.phase != [] else {

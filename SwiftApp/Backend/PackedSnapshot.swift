@@ -1,15 +1,22 @@
 import Foundation
 
 enum PackedSnapshot {
+    struct Contents {
+        var items: [ClipboardItem] = []
+        var favoriteIds: Set<Int> = []
+        var slotByEntryId: [Int: Int] = [:]
+        var tagsByEntryId: [Int: [String]] = [:]
+    }
+
     fileprivate static let magic: [UInt8] = Array("CSNP".utf8)
-    fileprivate static let version: UInt32 = 3
+    fileprivate static let version: UInt32 = 4
     fileprivate static let headerLength = 16
-    fileprivate static let rowHeaderLength = 60
+    fileprivate static let rowHeaderLength = 64
     fileprivate static let rowFlagFavorite: UInt32 = 1
     fileprivate static let rowQuickSlotShift: UInt32 = 1
     fileprivate static let rowQuickSlotMask: UInt32 = 0x0F
 
-    static func decodeItems(from ptr: UnsafeRawPointer, length: Int) -> ([ClipboardItem], Set<Int>, [Int: Int])? {
+    static func decodeItems(from ptr: UnsafeRawPointer, length: Int) -> Contents? {
         guard length >= headerLength else { return nil }
         for (index, byte) in magic.enumerated() {
             guard ptr.load(fromByteOffset: index, as: UInt8.self) == byte else { return nil }
@@ -22,6 +29,7 @@ enum PackedSnapshot {
         items.reserveCapacity(count)
         var favoriteIds: Set<Int> = []
         var slotByEntryId: [Int: Int] = [:]
+        var tagsByEntryId: [Int: [String]] = [:]
         var offset = headerLength
 
         let profiling = Perf.isEnabled
@@ -42,6 +50,7 @@ enum PackedSnapshot {
             let sourceBundleIdLength = Int(readUInt32(ptr, at: offset + 48))
             let previewLength = Int(readUInt32(ptr, at: offset + 52))
             let flags = readUInt32(ptr, at: offset + 56)
+            let tagsLength = Int(readUInt32(ptr, at: offset + 60))
             if flags & rowFlagFavorite != 0 {
                 favoriteIds.insert(id)
             }
@@ -50,7 +59,7 @@ enum PackedSnapshot {
                 slotByEntryId[id] = quickSlot
             }
 
-            let stringBytes = customLabelLength + labelLength + sourceNameLength + sourceBundleIdLength + previewLength
+            let stringBytes = customLabelLength + labelLength + sourceNameLength + sourceBundleIdLength + previewLength + tagsLength
             guard stringBytes >= 0, offset <= length - rowHeaderLength - stringBytes else { return nil }
 
             var span = offset + rowHeaderLength
@@ -65,6 +74,10 @@ enum PackedSnapshot {
             span += sourceBundleIdLength
             let preview = readString(ptr, at: span, byteCount: previewLength)
             span += previewLength
+            if tagsLength > 0 {
+                tagsByEntryId[id] = readString(ptr, at: span, byteCount: tagsLength).components(separatedBy: "\n")
+                span += tagsLength
+            }
             if profiling { stringNs &+= Perf.nowNs() &- strT0 }
 
             switch entryType {
@@ -98,7 +111,8 @@ enum PackedSnapshot {
         if profiling, count > 0 {
             Perf.emitSpan("swift", "snapshot.decode.strings", durNs: stringNs, val: Int64(count))
         }
-        return (items, favoriteIds, slotByEntryId)
+        return Contents(items: items, favoriteIds: favoriteIds,
+                        slotByEntryId: slotByEntryId, tagsByEntryId: tagsByEntryId)
     }
 
     fileprivate static func readUInt32(_ ptr: UnsafeRawPointer, at offset: Int) -> UInt32 {

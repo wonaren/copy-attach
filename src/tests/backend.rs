@@ -13,7 +13,7 @@ use rusqlite::Connection;
 
 static INIT: std::sync::Once = std::sync::Once::new();
 
-fn ensure_test_backend() {
+pub(super) fn ensure_test_backend() {
     INIT.call_once(|| {
         let conn = Connection::open_in_memory()
             .expect("in-memory DB for test");
@@ -33,6 +33,7 @@ fn ensure_test_backend() {
             last_restored_id: Arc::new(AtomicU64::new(0)),
             favorites: Arc::new(Mutex::new(HashSet::new())),
             quick_slots: Arc::new(Mutex::new([0u64; crate::db::QUICK_SLOT_COUNT])),
+            tags: Arc::new(Mutex::new(crate::db::tags::TagMap::new())),
         };
         set_backend(backend)
             .expect("Backend singleton must not be set before this test");
