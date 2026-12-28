@@ -15,6 +15,9 @@
 - **启动裁剪阈值 = 用户设置，不是编译期常量（0.108.2 修复）**：阈值存在 Swift 的 UserDefaults 里，Rust 在 init 时读不到，于是曾用 `INIT_LOAD = DEFAULT_CLEANUP_THRESHOLD`（3000）裁剪，之后才由 Swift 把用户设置推入——用户设 5000/10000 时每次启动都会永久删掉超出 3000 的部分，而设置面板仍显示他的阈值。实测（release 构建）：部署 10000 行库 → 启动后 `select count(*)` 只剩 3000。**stress-test 构建用 `#[cfg]` 把上限写死成 10000，正好掩盖了这个 bug**——这正是「测试构建改行为不改代码路径」的典型陷阱，所以性能数据必须在 product 构建上复核。现改为由 Swift 先读偏好、经 `clipboard_init_with_threshold_and_favorites` 传入，init 的 load 与 trim 共用该值（clamp 到 [100,10000]，未设置则回落 3000），并在同一入口顺带迁移旧的收藏列表。绊线：`test_startup_bound_honours_user_threshold_above_default`。
 
 - **收藏是 DB 表，不是 Swift 侧集合（0.108.5）**：收藏曾是 UserDefaults 里的 `Set<entry_id>`，而所有自动裁剪（捕获写穿、启动、改阈值）都直接按 `(timestamp,id)` 删最旧行——条目被删后，下一次列表发布 `pruneFavorites` 就把失效 id 永久剔除。表现是「收藏过一阵子就掉，更新版本后尤其明显」：更新=重启，重启必跑启动裁剪；且 0.108.2 之前启动裁剪还固定按 3000 删。现在收藏落在 `clipboard_favorites(entry_id)` 表（**不是行上的列**：重复复制会删除旧行再插入同 entry_id 的新行，列会丢，表按 id 天然跟随）：`trim_db_history` / `clipboard_trim_oldest_percent` / 启动裁剪排除收藏与快捷槽位。0.111.19 起自动清理阈值包括所有活行，`load_history_from_db` 保留所有受保护条目，并用剩余名额加载最新普通条目；打包快照每行带 favorite 标志位，Swift 不再持久化收藏、也不再有 prune。旧 UserDefaults 列表由 `clipboard_init_with_threshold_and_favorites` 在**启动裁剪之前**导入（否则第一版升级就会先删掉收藏再导入）。验证：绊线 `test_trim_db_history_never_evicts_favorites`（反向对照：还原旧 SQL 即失败）；0.108.5 的真实 app（独立 bundle id + 独立 DB）实测 105 行 / 阈值 100 / 收藏 1、2 在裁剪后仍在，打包 102 行、Swift 解码 102 行并发布。
+- **元数据覆盖索引 `idx_search_meta(entry_id, label, custom_label, source_name)`**：label/custom_label/source_name 排在 text/png_data/thumb_data 之后，元数据 LIKE 全扫会沿每行 overflow 链走过载荷；测试库上 10k 行 11.8ms→0.86ms（无 auto-vacuum 42.8→0.91ms），用户库（1.6k 行、大图）2.8→0.16ms。测试 `test_search_meta_index_matches_large_blob_rows`。
+- **备份导出锁范围**：`clipboard_export_backup` 只在 `VACUUM INTO` 期间持有 DB 锁（`export_backup_begin`），后续清理、二次压缩与改名在锁外进行（`export_backup_finish`）；无删除行时跳过第二次 `VACUUM`。Swift 设置页导出放后台并在进行中禁用导出/恢复按钮，不再阻塞主线程与捕获。
+
 ## 搜索
 
 - searchText → CJK 感知 debounce（CJK 150ms / ASCII 80ms）→ 离线线程过滤 → cached searchResults。
@@ -22,6 +25,9 @@
 - **LIKE 回退是有意保留的语义承诺**：1-2 字符查询必须命中长文中段（曾提议改扫内存 preview 换取无磁盘读，因静默丢失长文中段匹配被否——`test_search_short_query_matches_full_text_middle` 是语义绊线）；已知代价是首两次击键的全表扫描与 LIKE 仅 ASCII 大小写折叠。
 - 元数据字段匹配（label、custom_label、source_name）统一在 Rust/SQLite 侧由 LIKE 子串检索完成（图片条目 label 列恒为 NULL 不落库，不支持按尺寸检索，图片按备注与来源应用匹配），Swift 侧仅需按 matchIds 筛选并辅以动态日期分组（DayGroup 是 UI 派生文本）。FTS 索引同步用 SQLite 触发器（AFTER INSERT/DELETE on `clipboard_history`，触发器 DROP+CREATE 以替换旧版无上限触发器，backfill 只跑一次且含上限条件，启动时清理存量超大行）。
 - 行渲染（`ItemRowView`）：无 `#` 的文本跳过正则、hex 色票 NSImage 按色值缓存（`swatchCache`，countLimit 64）——不再每帧 lockFocus 现画。搜索栏固定 index 0，项目从 index 1 开始。
+
+- **超大文本兜底搜索先 `octet_length(text) > ?1`**：`length(text)` 在 WHERE 中必须读出全文才算字符数，每次 ≥3 字符搜索都会把全库正文读一遍（10k 库 41.0→2.6ms，用户库 8.1→0.17ms）。`octet_length` 取自记录头且字节数恒 ≥ 字符数，可作无损预过滤；保留 `length(text) > ?1` 以匹配索引上限口径。绊线 `test_fts_cap_prefilter_keeps_byte_and_char_boundaries`。
+- **Swift 过滤与日期分组按天缓存**：`filterMatches` 与 `currentDisplayMemo` 用 `Calendar.dateInterval(of: .day, for:)` 缓存当天判断，不再逐行调 `DayGroup.label` / `isSameDay`（10k 行 23→0.25ms / 5.8→0.17ms）。
 
 ## 两阶段图片捕获与内存治理
 
@@ -60,6 +66,8 @@ Phase 1 同步 hash + 缩略图（fit 进显示框 920×200px = 460×100pt @2×�
 
 `claim_pages/mark_pages_reusable SKIP unaligned` 日志（rusqlite 读出的 18-25KB 缩略图 blob 从小区块原地增长、基址非页对齐）为良性：小 zone 共享页从未被标记，跳过即正确行为。
 
+- **大块内存交给分配器（0.116.1-dev）**：`src/alloc.rs` 的 `#[global_allocator]` 把 Rust 侧 ≥1MB 且 align ≤4096 的分配直接走 `mmap`/`munmap`（16KB 粒度，小分配仍走 System）；`open_db` 在首次 `Connection::open` 前通过 `sqlite3_config(SQLITE_CONFIG_GETMALLOC/MALLOC)` 包装 SQLite 的 C 分配器，≥1MB 块在 `xFree` 前 `mark_pages_reusable`、`xMalloc` 后 `claim_pages`，`xRealloc` 跨阈值时改走 malloc+copy+free。这样 `image` crate 中间缓冲与 SQLite 载荷拷贝释放即离开 footprint，不再依赖逐个调用点手写 claim/mark。原型探针：5K TIFF 8 次捕获 footprint 89→171MB 变 8.2→8.3MB，JPEG 79→237 变 14.0→14.4MB，5K RGB-TIFF 峰值 232→90MB。现有 claim/mark 保留（对 mmap 分配仍合法）；`test_large_allocation_satisfies_claim_and_mark_contract` 与 `test_large_realloc_preserves_contents_across_threshold` 为绊线，SQLite 钩子用 `cargo test --lib sqlite_allocator_hook_installs_and_roundtrips_large_blobs -- --ignored` 在干净进程验证（必须早于任何 SQLite 调用）。
+
 ### 预览解码（0.99.17-dev）
 
 预览解码走 Rust 而非 ImageIO：ImageIO 的缩略图解码把全分辨率解码 + 缩放结果留在 malloc 区永不归还（实测 8 个已释放的预览解码缓冲以 `MALLOC_LARGE (empty)` 形态滞留 ~47MB——正是「预览关闭后内存不回落」的根因）。`clipboard_decode_preview_by_db_id` 用与捕获管线相同的编解码路径（RGBA8 PNG 快路径 + 通用回退）解码并降采样到 ≤max_dim，所有中间缓冲归还时标记可回收；交付给 Swift 的是**恰好 w×h×4 的独立缓冲**，分配后即 claim。Swift 侧 `ImageDecode.previewImage` 用 `CGDataProvider(dataInfo:data:size:releaseData:)` 包成 CGImage，`PreviewBufferBox` 经 `Unmanaged.passRetained` 挂 dataInfo——CGImage 的视图与缓存引用全部释放后，回调触发 box deinit → `clipboard_preview_buffer_release`（标记可回收 + dealloc）。**交付缓冲只能经 `clipboard_preview_buffer_release` 释放，绝不能用 `clipboard_free_bytes`（两者 Layout 不同）。**
@@ -77,6 +85,8 @@ Phase 1 同步 hash + 缩略图（fit 进显示框 920×200px = 460×100pt @2×�
 - `bash scripts/check_preview_session.sh` 用受控解码时序运行 8 轮，覆盖缓存复用/关闭失效、排队时关闭、旧解码跨到新会话、任务取消；它是并发回归检查，真实路径内存与延迟证据来自上面的 GUI 实测。实测结果汇总于本节。
 
 **imageops::resize 陷阱**：`image` crate 的 `resize`（CatmullRom/Lanczos3）内部经 `Rgba32FImage`（width×height×16 字节）中转——2940×1846→2048 预览一次分配 60.5MB f32 缓冲且释放后永不归还（malloc_history 定位）；预览路径与捕获 Phase 1 缩略图（0.99.26-dev，`create_thumbnail_fast`）均改用自研两遍 CatmullRom u8 resize（`image::resize_rgba`，水平过渡带标记可回收，直通 alpha 不预乘），缩略图尺寸逻辑（`thumbnail_target_dims`）不变。GIF blob（`out_is_gif`）仍走 `NSImage(data:)` 保动画（历史存量，现行存储一律 PNG）。
+
+- **缩放权重预计算**：`stream_resize_preview_into` 的 Catmull-Rom 水平权重按输出 x 预表、垂直权重每输出行只算一次（与旧实现逐字节一致，`test_stream_resize_preview_matches_full_decode`）；2880×1800→2048 实测 63→20ms，5120×2880→2560 140→71ms。
 
 ### 内存基线的真相（勿再追查）
 
@@ -122,6 +132,7 @@ NSAccessibilityEntryPointValueForAttribute → AccessibilityNode.accessibilityLa
 
 **保留的改动**：队列按钮的悬停检测从每行一个 `NSViewRepresentable` 改成 `.onHover`（少一个 NSView/行，切换时少约 11,000 个对象），行为等价、不改变 footprint。**行内容那 7MB 只能靠砍视觉拿到**（图标/缩略图/高亮文本/徽标/来源胶囊/选中背景/队列按钮），属于产品决策。
 
+
 ## 捕获正确性
 
 - **db_id 不变量（幽灵条目根修，0.99.13）**：内存条目的 `db_id` 必须指向 DB 中该条目的行，且赋值必须按内容身份匹配、绝不按头部位置——文本捕获曾用 `hist.get_mut(0)` 无条件写头部条目：并发 select-and-paste/undo 在锁间隙把别的条目移到头部时，本次捕获条目 db_id 保持 0（列表可见但无法预览/粘贴/删除被拒），头部条目被指向他人行，后续删除会误删该条目的行（symptom：DB 主表+FTS 双查无此文本、entry_id 连续缺失）。修复：写库统一走 `history::publish_persisted_entry`——按内容保留身份（`preserve_history_identity`），再用该次 INSERT 返回的 row_id 写 db_id 并按 (timestamp, row_id) 插入（与图片 Phase 2 对称）；回归测试 `test_out_of_order_image_commit_keeps_snapshot_and_database_in_sync`、`test_persist_row_id_points_at_history_row` 覆盖乱序提交与行号回填。配套：Rust eprintln 此前被 launchd 丢弃——AppDelegate 启动 `dup2` stderr → `/tmp/copyattach_debug.log`，Rust 侧失败从此可见。
@@ -144,6 +155,8 @@ NSAccessibilityEntryPointValueForAttribute → AccessibilityNode.accessibilityLa
 - **图片粘贴走唯一的文件路径模式**：图片一律先写入 `$TMPDIR/CopyAttach/Paste/` 临时 PNG，剪贴板只放 `public.file-url`（Finder「复制文件」同款约定，`macos::set_pasteboard_file_url`）再 Cmd+V——终端将其翻译为路径文本，TUI Agent 直接消费，聊天/笔记类 app 粘贴为文件；不区分终端与非终端，无开关。
 - **⌘V 必须在弹窗让出 key window 之后发出**（0.103.3 修复）：粘贴拆成两阶段 FFI——`clipboard_prepare_paste_by_id` 只写剪贴板并返回目标 pid，`clipboard_send_paste(pid)` 只发 ⌘V；Swift 侧在两者**中间**关闭弹窗。原因是弹窗是 `canBecomeKey=true` 的 nonactivating panel，**不需要本应用在前台就能持有键盘焦点**，而它只在 `close()` 里 `makeFirstResponder(nil)`。此前单阶段流程先发 ⌘V、之后才走 `close()`，实测 7/7 次都是「⌘V 已发出而 `popupKey` 仍为 true」；微信一类应用会用自己当时的 key window 解析这次粘贴，于是**短文本**（用户操作快、50ms 焦点交接余量被吃掉）间歇性丢粘贴。修复后实测 8/8 次 `popupKey=false`，微信恢复正常。改这条路径时注意：`appActive=true` 是这类 agent app 的正常状态（预览会 `NSApp.activate`），**判据是 `popupKey` 而不是 `appActive`**。
 - **粘贴目标 pid 不变式**：Cmd+V 用 `CGEventPostToPid` 投递给 `source_app.pid`（`clipboard_set_source_app` 由 Swift 事件驱动更新：`NSWorkspace.didActivateApplicationNotification` + 启动时种子值——0.99.11 起不再 0.3s 轮询，每次 `NSRunningApplication` 属性访问都触发 LaunchServices 同步 XPC，实测 10 小时轮询在 LS 客户端累积 ~115MB）。该 pid 必须是用户打开弹窗前的 app，绝不能是 CopyAttach 自身。预览窗口通过 `NSApp.activate(ignoringOtherApps:)` 真实激活才能收到捏合手势（LSUIElement agent 在 nonactivating panel 上浮期间从不收到 applicationDidBecomeActive，`NSApp.isActive` 误报 true），这会让 agent 成为前台应用——`updateSourceApp()` 检测到自 pid 时直接跳过覆盖，保留上一应用为粘贴目标。
+
+- **粘贴置顶原地改时间戳**：`touch_history` 且 `db_id != 0`、`now` 严格大于最新活行时间戳时，改用 `UPDATE clipboard_history SET timestamp = ?`（`touch_entry_timestamp`），不再删行重插。行号与 `entry_id` 不变 → 缩略图/预览缓存继续命中、FTS 不重建、WAL 不重写整张 PNG（6.5MB 图约 21ms→3ms、11.8MB→10KB）。同秒并列或时钟落后时返回 `None` 走原插入路径，保证排序与旧行为一致且不产生未来时间戳；UPDATE 未命中则记录日志并中止，不静默 fallback。
 
 ## 原生拖拽
 
@@ -337,8 +350,19 @@ CI（`.github/workflows/build.yml`）已修复的关键坑：
 
 - Swift 解码一律离主线程（0.99.16）：列表行缩略图经 `ClipboardBackend.loadThumbnail`（Task.detached 内 FFI 读 + PNG 解码 → 8MB NSCache，countLimit 120），行 body 只做同步 NSCache 命中检查；预览大图经 `ImageDecode.previewImage`（预算 = min(源最长边, max(显示尺寸×scale, 2048px))，2048px 是下限 floor 而非上限）。
 - `AppIcon+Ext.swift`：bundleId → 36pt 单尺寸图标缓存（NSWorkspace 图标多尺寸全量可达数百 KB/张，18pt 行只用 36px，缓存前降采样）。
-- 日期分组：`DayGroup` 按日历日分组，`PopupRow` 在扁平列表中渲染分隔符+条目行。**底栏计数的 `.contentTransition(.numericText())` 必须包 `.drawingGroup()`**：不隔离时每次值变化（如切分类）都会让 CA 重放整窗 display list，CoreGraphics 重新分配并滞留一批字形位图（栈为 `CA::Transaction::commit → CG display list → CGGlyphBuilderLockBitmaps`），约 1.4MB/次；20 次切 Tab 堆增长 +28.9MB，混合场景 footprint 81MB→49MB。包 `drawingGroup` 后原生数字逐位转场仍然工作（实测把动画拉长到 1.0s 抓中间帧，可见 559→5→6→63），而 20 次切 Tab 堆零增长（19.39→19.34MB），1.0s 长动画同样零增长——隔离层只重绘自己那一小块，主 hosting view 不再逐帧重放。泄漏与列表行数无关（559/50/2 行结果一致），换 `List`/`NSTableView` 也无效——不要为此重写列表。日期分隔符与队列 HUD 的 `numericText` 值变化频率低；若在这些路径观察到同样增长，同样加 `drawingGroup`。
+- 日期分组：`DayGroup` 按日历日分组，`PopupRow` 在扁平列表中渲染分隔符+条目行。**底栏计数使用原生 `.contentTransition(.numericText())`（不加 `.drawingGroup()`）+ 启动时 `FontCacheGuard.applyCap()` 压限 `CGFontCache` 至 `64 KB`**（详见下条逆向根因与真机实测）：早期未压限时每次值变化都会在 `CGGlyphBuilderLockBitmaps` 滞留约 1.2–1.4MB（20 次切 Tab 堆增长 +28.9MB），曾临时用 `.drawingGroup()` 切 Metal 止漏，又引入开窗与每次计数变化 +40MB 瞬时峰值；后经逆向定位到根因并由 `FontCacheGuard` 根治，不再需要 `.drawingGroup()` 或自制滚轮。日期分隔符与队列 HUD 的 `numericText` 同样自动受 `FontCacheGuard` 保护，无需 `.drawingGroup()`。
 - swiftc 必须 `-O -whole-module-optimization`——缺省 `-Onone` 会让 SwiftUI 前端全速跑在未优化代码上（build.sh 已处理）。
+- **声音与队列 tap 不占主线程**：`ClipSound.play` 入专用串行队列（AVAudioEngine 冷启动 38–42ms 不再拖住弹窗关闭动画）；`QueueEventTap` 迁到专用 `.userInteractive` 线程的 run loop 并持 activity assertion（同 QuickSlotEventTap；`tapDisabledByUserInput` 等安全输入结束再启用）；`CaretAnchor` 对取回的 focused AX 元素也设置 25ms `AXUIElementSetMessagingTimeout`（只设 app 元素时子元素查询默认可等 1.5s）。
+
+- **底栏 `numericText` 滞留根因（逆向确认）与 `FontCacheGuard` 根治（2026-12-28，0.116.1-dev）**：Hook `RenderBox`（`RBDisplayListInterpolator` / `RBAnimation`）与反汇编 `CoreGraphics`（`CGGlyphBuilderLockBitmaps` / `CGFontCacheCreate`）确认：`.numericText()` 内部由 2 组弹簧（Spring 0: `m=1, k=344, c=37, dur=0.50` 驱动 `alpha`/`relative-blur(0, 0.25)`/`scale-center(0.39844)`；Spring 1: `m=2, k=470, c=34, dur=0.80` 驱动 `relative-translation(0, 0.59375)`）+ `sequence-left(begin=0.1490, dur=0.80)` 组成。不加 `drawingGroup` 时 `CGDrawingLayer` 走 CoreGraphics CPU 路径，每帧新浮点 `scale` CTM 在 `CGFontStrikeKeyInit` 全部 cache miss（单次 `299→300` 生成 140 条 `CGFontStrike`）；CoreGraphics 存在 ~20× 记账偏差——每条 strike 在 `Malloc Small` 分配 `0x870`（2160 B）+ 2048 B ≈ 4.2 KB，但 `CGFontCache` 只记 ~200 B 位图字节，默认 `maxSize = 16,000,000 B`（15.26 MB）下会堆积至 ~300 MB 才淘汰（这就是隔离 `NSHostingView` 仍泄漏的根因，因 `CGFontCacheGetLocalCache()` 为进程全局）。启动时 `FontCacheGuard.applyCap()` 通过 `dlsym` 调用 `CGFontCacheSetMaxSize(cache, 64 * 1024)` 后：离屏 100 次变化 `fp` 稳在 15.69 MB（默认增长至 35.70 MB）；300 行中英文 `CTLineDraw` 仅占 21.8 KB 缓存，1500 行耗时 18.1 ms（0.30 ms/25 行）无性能退化。
+- **底栏动效真机 A/B（2026-12-28，0.116.1-dev，cua_agent 隔离实例 + 300 条库，各 2 轮一致）**：
+  - `numericText + drawingGroup`：开窗峰值 82.9/83.2M（稳态 44.4/44.8M），+1 变化冲到 85M，+20 变化后稳态 52/54M、峰值 93M，关闭后 48.5M。
+  - 裸 `numericText`（无 cap）：开窗峰值 41M，+20 变化滞留 40.4→64.4M（Malloc Small 27→50MB），关闭才回 40.7M。
+  - `RollingCountLabel`（已删）：开窗峰值 41M（稳态 40.6/41.2M），+20 变化后稳态 47.5/47.9M、峰值 49.5M，关闭后 44.4M，但方向/曲线/模糊与原生差异大。
+  - **当前方案：原生 `numericText`（无 `drawingGroup`）+ `FontCacheGuard(64KB)`**：启动 16.9/17.0M，开窗全程 **40.5/40.6M 无尖峰**（+0.5s/+2.0s 一致），+1 变化峰值 47.9/48.0M 回落 41.1/40.7M，连续 +20 次捕获（300→321 条）全程内核峰值 **48.5/49.9M**、静置稳态 **43.1/44.0M**（比 `RollingCountLabel` 还低 ~4MB），关闭后 **39.7/40.8M**，且 100% 保留原生逐位动画。
+- **占位符脉冲不用 `symbolEffect(.pulse)`**：探针实测同屏 5 个及以上 pulsing SF Symbol 一次性多占约 40MB（20 个 60MB vs 静态 15MB，1–3 个不触发）；`ShimmerPlaceholderCard` 改为 `Image` opacity 呼吸（0.45↔1.0，0.9s repeatForever，ReduceMotion 时不动画），20 个仅 15.2MB，视觉相同；shimmer 保留。大预览里单个占位符的 pulse 保留（低于阈值）。
+- **缩略图预热 `prewarmThumbnails`**：每次 `reloadItems` / `publish` 发布后，在后台按顺序解码最多 16 张尚未缓存的图片缩略图写入现有 `thumbnailCache`（`prewarmGeneration` 取消旧任务，写入前复查缓存避免覆盖）。启动后、首次开弹窗之前即可完成，常规开窗首屏与图片标签页不再闪占位；缓存仍受 120 项/8MB 上限约束。
+
 ## init 失败分级（0.105.4-dev）
 
 **问题**：`open_db()` 返回 `Option<Connection>`，把「文件只读 / 权限拒绝 / 磁盘满 / 路径打不开」与「busy / locked 瞬态」
@@ -757,7 +781,7 @@ SwiftApp/（共 75 个 .swift 文件）
 - **弹窗开启**：窗口 alpha 淡入 0.2s easeOut，内容初始缩放 1.04→1.0（`CASpringAnimation` 接近临界无可见过冲，不走 SwiftUI `scaleEffect`）。淡入看门狗：若首帧事务未提交动画被静默丢弃，`show()` 在 0.3s 后校验并 snap 到可见
 - **窗口层级不变式**：弹窗与 `.mini` / `.large` 预览窗同为 `.floating` 层；预览必须在 `NSApp.activate` 之后显式 `orderFrontRegardless()`，否则激活会把 key 窗口（弹窗）抬到同层预览之上，预览被主窗口完全遮住（鼠标点击 → 3 秒气泡自动收起 → `Space` 打开新预览时会稳定复现）。onboarding 遮罩在弹窗 `+1` 层，预览低于遮罩，层级不受影响
 - **弹窗关闭**：失焦走 `closeWithAnimation()`（`fadeOutDuration = 0.1s` 与 preview `0.15s` 独立并行，0.4s Timer 保证关闭必然执行）；关闭前必须 `makeFirstResponder(nil)`，停止 macOS 15+ 文本插入光标的 120Hz `CADisplayLink`；关闭时置空 `contentView` 和 `popupHostingView`，令整棵 SwiftUI 视图图及图片引用按会话释放。拖拽后自动关闭走直接 `close()`
-- **触控板双指滑动与标签页（`FilterMode` 共 6 项：`收藏 / 备注 / 全部 / 图片 / 文本 / 槽位`；默认顺序与显隐均可调，顺序/隐藏集合分别存 `FilterTabOrder` / `FilterTabHiddenTabs`，见 engineering-notes）**：`.scrollWheel` local monitor 在 ScrollView 前拦截，只认手指手势，水平 ≥50pt 且 h:v ≥ 1.5:1；切换请求在下一轮 run loop 合并，快速往返只提交最新状态；**切换 = 先滚到顶、再切 filter**（单一主流程，解决 scrollPosition 与 LazyVStack 行高估算竞速导致的滚动丢失）；**底栏数量的 `.contentTransition(.numericText())` 必须包在 `.drawingGroup()` 里**——不隔离时每次值变化会让整窗重放 display list 并滞留约 1.4MB 字形位图，隔离后原生逐位动画保留且 20 次切 Tab 零增长（详见 engineering-notes）
+- **触控板双指滑动与标签页（`FilterMode` 共 6 项：`收藏 / 备注 / 全部 / 图片 / 文本 / 槽位`；默认顺序与显隐均可调，顺序/隐藏集合分别存 `FilterTabOrder` / `FilterTabHiddenTabs`，见 engineering-notes）**：`.scrollWheel` local monitor 在 ScrollView 前拦截，只认手指手势，水平 ≥50pt 且 h:v ≥ 1.5:1；切换请求在下一轮 run loop 合并，快速往返只提交最新状态；**切换 = 先滚到顶、再切 filter**（单一主流程，解决 scrollPosition 与 LazyVStack 行高估算竞速导致的滚动丢失）；**底栏数量用原生 `.contentTransition(.numericText())`（不加 `.drawingGroup()`）+ 启动时 `FontCacheGuard.applyCap()` 压限 `CGFontCache` 至 `64 KB`**——既避免 `drawingGroup` 切 Metal 带来的 +40MB 开窗/动画峰值，又通过压限消除 CoreGraphics 20× 记账偏差导致的 `CGFontStrike` 滞留（详见 engineering-notes）
 - **右键上下文菜单**：`PopupHostingView` 发出右键通知，SwiftUI 列表按需读取行 frame；菜单项按稳定 entry_id 重新解析行。图片行含「另存为…」，保存面板期间用 `isPresentingModalPanel` 屏蔽 resign-key 关闭
 - **搜索**：统一在 Rust/SQLite 侧完成检索。正文搜索走 SQLite FTS5 trigram 索引（≥3 字符 `MATCH` + 超限行 LIKE 兜底；<3 字符 LIKE 全表扫描；LIKE 回退是有意保留的语义承诺：1-2 字符查询必须命中长文中段）。元数据字段（label、custom_label、source_name）走 LIKE 子串匹配，Swift 侧仅需按 matchIds 筛选并辅以动态日期分组（DayGroup），彻底杜绝前端多字段遍历过滤开销。**图片条目的 `label` 列恒为空**（不落库）：界面上的「Image (W×H)」是读取时由 `width`/`height` 合成的（`types.rs`），因此历史记录**不支持按尺寸搜索图片**，图片只能按 `custom_label`（备注）与 `source_name`（来源应用）命中——这是有意的产品边界，不要对外宣称按尺寸检索。
 - FocusState 双管理：isSearchFocused（selectedIndex=0）和 isContainerFocused（selectedIndex>0）。Escape 三层拦截：SwiftUI `.onKeyPress` → PopupHostingView local monitor → Notification。**大预览（`.large`）仍要两步：第一次 Esc 关预览，第二次关主弹窗；只有侧边气泡（`.mini`）时 Esc 一步关闭主弹窗，气泡随弹窗一起消失**；编辑备注或粘贴队列非空时先取消该状态
@@ -790,3 +814,7 @@ SwiftApp/（共 75 个 .swift 文件）
 - 更正上一节：预分配没有消除 CI 失败。预分配之后的运行 51977333110 记录到 `madvise FREE_REUSE failed len=8290304: Invalid argument`，紧接着 `encode scratch cap=8304604 could not be claimed`，即刚 `Vec::with_capacity` 出来、尚未写入的缓冲被拒。「首次分配永远是单一映射、认领必成功」不成立。
 - 只在 CI 的 `macos-26-arm64` 镜像上观察到；本机 macOS 27.3 跑测试二进制 120 轮（全量 80、图片 40）0 次。内核拒绝的具体原因未确认。
 - 处理：新缓冲统一走 `alloc_claimed` / `alloc_claimed_zeroed`，被拒的块先持有再另行分配，避免 malloc 把同一块还回来，最多 4 次，仍失败才返回 None。同一次失败运行里其他同尺寸分配认领成功，这是重试的依据；在 macOS 26 上的效果待 CI 复验。
+
+### UI 套件预览场景的按键时序（0.116.1-dev，2026-12-27）
+
+- 单独以 `COPYATTACH_VERIFY_SCENARIO=preview` 运行 `ui_suite.sh` 时，`open-popup` 一旦发现窗口就立即发送 `Space`，弹窗尚未成为 key window，8/8 轮全部丢失（报告为「Space 未打开预览」）。窗口出现后延迟实测：0.0s 0/3、0.1s 3/3、0.2s 3/3、0.5s 3/3；`preview` 场景在 `press space` 前加 0.2s 等待后通过。此前收据跑的是默认 `scenario=all`，预览前已有收藏/删除步骤的等待，未暴露该竞态。

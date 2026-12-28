@@ -115,6 +115,8 @@ if [ "${1:-}" = "--selftest" ]; then
     fresh; printf '\nprintf x | pbcopy\n' >> "$TMP_ROOT/repo/scripts/stress/data_suite.sh"; run_guardrails; expect_fail G018-pbcopy G018
     fresh; printf '\nopen "$APP"\n' >> "$TMP_ROOT/repo/perf/collect.sh"; run_guardrails; expect_fail G018-open G018
     fresh; printf '\nkillall CopyAttach\n' >> "$TMP_ROOT/repo/stress_test.sh"; run_guardrails; expect_fail G018-kill G018
+    fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();open(p,"w").write(s.replace("FontCacheGuard.applyCap()","",1))' "$TMP_ROOT/repo/SwiftApp/App/AppDelegate.swift"; run_guardrails; expect_fail G019-no-cap G019
+    fresh; python3 -c 'import sys;p=sys.argv[1];s=open(p).read();old=".contentTransition(ReduceMotion.isOn ? .identity : .numericText())";assert old in s;open(p,"w").write(s.replace(old,old+"\n                .drawingGroup()",1))' "$TMP_ROOT/repo/SwiftApp/Popup/HistoryPopupContent.swift"; run_guardrails; expect_fail G019-drawingGroup G019
     exit "$SELFTEST_FAIL"
 fi
 
@@ -487,6 +489,17 @@ if [ -z "$g18_hits" ]; then
 else
     fail "需打开弹窗/启动实机 App 的脚本不得在主用户直接 open App、执行 \$BIN、杀主用户进程或写主用户剪贴板（必须经 scripts/stress/npcua_driver.py 在 cua_agent 运行）："
     printf '%s\n' "$g18_hits" | sed 's/^/    /'
+fi
+
+section G019 "numericText 不配 drawingGroup 且启动时应用 FontCacheGuard 上限"
+g19_dg="$(grep -rn '\.drawingGroup(' SwiftApp --include='*.swift' || true)"
+if [ -n "$g19_dg" ]; then
+    fail "不要给 SwiftUI 视图加 .drawingGroup()（切 Metal 会带来 +40MB 瞬时峰值；numericText 滞留由 FontCacheGuard.applyCap() 根治）："
+    printf '%s\n' "$g19_dg" | sed 's/^/    /'
+elif ! grep -q 'FontCacheGuard\.applyCap(' SwiftApp/App/AppDelegate.swift; then
+    fail "SwiftApp/App/AppDelegate.swift 缺少 FontCacheGuard.applyCap() 启动压限"
+else
+    pass "无 .drawingGroup()，AppDelegate 已调用 FontCacheGuard.applyCap()"
 fi
 
 printf '\n通过 %d，失败 %d\n' "$PASS" "$FAIL"

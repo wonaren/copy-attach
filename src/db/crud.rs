@@ -790,6 +790,38 @@ pub(crate) fn persist_entry_to_db(
     Ok((row_id, removed))
 }
 
+pub(crate) fn touch_entry_timestamp(conn: &Connection, row_id: i64, now: u64) -> Result<Option<u64>, ()> {
+    let newest: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(timestamp), 0) FROM clipboard_history
+             WHERE id NOT IN (SELECT row_id FROM clipboard_deleted)",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| {
+            crate::error_log!("CopyAttach: failed to read latest timestamp before touching row {row_id}: {e}");
+        })?;
+    if now <= newest.max(0) as u64 {
+        return Ok(None);
+    }
+    let changed = conn
+        .execute(
+            "UPDATE clipboard_history SET timestamp = ?1
+             WHERE id = ?2 AND id NOT IN (SELECT row_id FROM clipboard_deleted)",
+            rusqlite::params![now as i64, row_id],
+        )
+        .map_err(|e| {
+            crate::error_log!("CopyAttach: failed to touch timestamp for row {row_id}: {e}");
+        })?;
+    if changed != 1 {
+        crate::error_log!(
+            "CopyAttach: touch timestamp matched {changed} rows for row {row_id} (expected 1)"
+        );
+        return Err(());
+    }
+    Ok(Some(now))
+}
+
 pub(crate) fn update_entry_custom_label(
     conn: &Connection,
     entry_id: u64,

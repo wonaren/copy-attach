@@ -50,6 +50,7 @@ pub(crate) fn open_db() -> Result<Connection, DbFailure> {
         DbFailure::PermanentEnvironment
     })?;
     let db_path = dir.join("history.db");
+    crate::alloc::ensure_sqlite_allocator_hook();
     let conn = Connection::open(&db_path).map_err(|e| {
         let failure = classify_db_error(&e);
         crate::error_log!("CopyAttach: failed to open database ({}): {e}", db_path.display());
@@ -174,6 +175,11 @@ pub(crate) fn ensure_history_table(conn: &Connection) -> Result<(), rusqlite::Er
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_history_entry_id
          ON clipboard_history(entry_id);"
+    )?;
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_search_meta
+         ON clipboard_history(entry_id, label, custom_label, source_name);"
     )?;
 
     conn.execute_batch(

@@ -54,3 +54,29 @@ enum DayGroup {
         return Calendar.current.isDate(da, inSameDayAs: db)
     }
 }
+
+
+struct DayLabelMatcher {
+    private let calendar: Calendar
+    private var cachedInterval: DateInterval?
+    private var cachedMatches = false
+
+    init(calendar: Calendar = .current) {
+        self.calendar = calendar
+    }
+
+    mutating func matches(timestamp: UInt64, query: String) -> Bool {
+        let date = Date(timeIntervalSince1970: TimeInterval(timestamp))
+        if let cachedInterval, cachedInterval.contains(date) {
+            return cachedMatches
+        }
+        let matches = DayGroup.label(for: timestamp).localizedCaseInsensitiveContains(query)
+        if let interval = calendar.dateInterval(of: .day, for: date) {
+            cachedInterval = interval
+            cachedMatches = matches
+        } else {
+            cachedInterval = nil
+        }
+        return matches
+    }
+}

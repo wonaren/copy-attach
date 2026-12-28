@@ -18,6 +18,7 @@ pub(crate) use debug_log;
 pub(crate) use error_log;
 
 mod types;
+mod alloc;
 mod backend;
 mod image;
 mod history;

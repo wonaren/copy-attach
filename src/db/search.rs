@@ -38,7 +38,7 @@ pub(crate) fn search_history(conn: &Connection, query: &str) -> Vec<u64> {
         let mut stmt = match conn.prepare(
             "SELECT entry_id FROM clipboard_history
              WHERE id NOT IN (SELECT row_id FROM clipboard_deleted)
-               AND entry_type = 0 AND length(text) > ?1 AND text LIKE ?2 ESCAPE '\\'",
+               AND entry_type = 0 AND octet_length(text) > ?1 AND length(text) > ?1 AND text LIKE ?2 ESCAPE '\\'",
         ) {
             Ok(s) => s,
             Err(e) => {

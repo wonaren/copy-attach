@@ -48,6 +48,7 @@ struct InlineSettingsView: View {
     @State var showDragGuide = false
     @State var isHoveringDragIcon = false
     @State var backupStatusMessage: String? = nil
+    @State var backupInProgress = false
     @State var updateState: UpdateCheckState = .idle
     @State var isCheckingUpdate = false
     @State var updateAlert: UpdateCheckState? = nil

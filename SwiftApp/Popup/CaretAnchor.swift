@@ -31,6 +31,7 @@ extension CaretAnchor {
             return nil
         }
         let element = unsafeDowncast(focusedRef, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(element, callTimeout)
         if let rect = caretRect(of: element) {
             return CaretAnchor(rect: rect, source: "range")
         }

@@ -16,10 +16,16 @@ fn escape_sql_string(s: &str) -> String {
     s.replace('\'', "''")
 }
 
-pub(crate) fn export_backup(
+pub(crate) struct ExportBackupStart {
+    tmp_path: PathBuf,
+    target_path: PathBuf,
+    now: u64,
+}
+
+pub(crate) fn export_backup_begin(
     conn: &Connection,
     target_path: &Path,
-) -> Result<usize, String> {
+) -> Result<ExportBackupStart, String> {
     if let Some(parent) = target_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -43,8 +49,19 @@ pub(crate) fn export_backup(
     conn.execute_batch(&vacuum_sql)
         .map_err(|e| format!("执行 VACUUM INTO 导出失败: {e}"))?;
 
+    Ok(ExportBackupStart {
+        tmp_path,
+        target_path: target_path.to_path_buf(),
+        now,
+    })
+}
+
+pub(crate) fn export_backup_finish(start: &ExportBackupStart) -> Result<usize, String> {
+    let tmp_path = &start.tmp_path;
+    let target_path = &start.target_path;
+    let now = start.now;
     let item_count: usize = {
-        let backup_conn = Connection::open(&tmp_path)
+        let backup_conn = Connection::open(tmp_path)
             .map_err(|e| format!("打开临时备份文件失败: {e}"))?;
 
         backup_conn.execute_batch(
@@ -57,24 +74,24 @@ pub(crate) fn export_backup(
             );"
         ).map_err(|e| format!("创建备份元数据表失败: {e}"))?;
 
-        backup_conn
+        let removed_payload = backup_conn
             .execute(
                 "DELETE FROM clipboard_history
                  WHERE id IN (SELECT row_id FROM clipboard_deleted)",
                 [],
             )
             .map_err(|e| format!("清理备份中的已删除记录失败: {e}"))?;
-        backup_conn
+        let removed_marks = backup_conn
             .execute("DELETE FROM clipboard_deleted", [])
             .map_err(|e| format!("清理备份中的删除标记失败: {e}"))?;
-        backup_conn
+        let removed_slots = backup_conn
             .execute(
                 "DELETE FROM clipboard_quick_slots
                  WHERE entry_id NOT IN (SELECT entry_id FROM clipboard_history)",
                 [],
             )
             .map_err(|e| format!("清理备份中的孤立快捷槽位失败: {e}"))?;
-        backup_conn
+        let removed_tags = backup_conn
             .execute(
                 "DELETE FROM clipboard_entry_tags
                  WHERE entry_id NOT IN (SELECT entry_id FROM clipboard_history)",
@@ -82,9 +99,11 @@ pub(crate) fn export_backup(
             )
             .map_err(|e| format!("清理备份中的孤立标签失败: {e}"))?;
 
-        backup_conn
-            .execute_batch("VACUUM;")
-            .map_err(|e| format!("压缩备份文件失败: {e}"))?;
+        if removed_payload > 0 || removed_marks > 0 || removed_slots > 0 || removed_tags > 0 {
+            backup_conn
+                .execute_batch("VACUUM;")
+                .map_err(|e| format!("压缩备份文件失败: {e}"))?;
+        }
 
         let count: i64 = backup_conn
             .query_row("SELECT COUNT(*) FROM clipboard_history", [], |r| r.get(0))
@@ -125,7 +144,7 @@ pub(crate) fn export_backup(
         std::fs::remove_file(target_path)
             .map_err(|e| format!("删除旧的备份文件失败: {e}"))?;
     }
-    std::fs::rename(&tmp_path, target_path)
+    std::fs::rename(tmp_path, target_path)
         .map_err(|e| format!("重命名备份临时文件至目标路径失败: {e}"))?;
 
     for suffix in ["-wal", "-shm"] {
@@ -135,6 +154,14 @@ pub(crate) fn export_backup(
     }
 
     Ok(item_count)
+}
+
+pub(crate) fn export_backup(
+    conn: &Connection,
+    target_path: &Path,
+) -> Result<usize, String> {
+    let start = export_backup_begin(conn, target_path)?;
+    export_backup_finish(&start)
 }
 
 pub(crate) fn inspect_backup(backup_path: &Path) -> Result<BackupInspectInfo, String> {

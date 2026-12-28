@@ -120,7 +120,7 @@ LSUIElement agent app：无 Dock 图标，只有 MenuBarExtra + 浮动 NSPanel�
 - **侧边悬浮预览**：鼠标与键盘两条入口由 `HoverPreviewSource` 隔离。键盘轨锚点滞后一帧是常态，**不要在 `scheduleKeyboardPreview` 的「锚点不匹配」分支里加 `closeHoverPreview()`**。mini 的悬停提示用 `PreviewHostingView` 的 NSTrackingArea；展开到 `.large` 在动画 completion 里才安装并 activate。
 - **Esc**：大预览要两步（先关预览再关弹窗）；只有侧边气泡时一步关弹窗；编辑备注或队列非空时先取消该状态。
 - **选中高亮**用 `NSColor.selectedContentBackgroundColor`，不用 `controlAccentColor`（白字对比度低于 AA）；删除红向黑混合 22%；选中行不画来源胶囊。
-- **底栏数量的 `.contentTransition(.numericText())` 必须包在 `.drawingGroup()` 里**（否则每次变化滞留约 1.4MB）。切标签 = 先滚到顶、再切 filter。
+- **底栏数量用原生 `.contentTransition(.numericText())`，不要加 `.drawingGroup()`，并由启动时的 `FontCacheGuard.applyCap()` 将进程 `CGFontCache` 上限压到 `64 KB`**：`.numericText()` 内部含 `scale-center (0.39844 ↔ 1.0)` 效果，不加 `drawingGroup` 时每帧新浮点 CTM 都会在 `CGGlyphBuilderLockBitmaps` 失配，每条 `CGFontStrike` 在 `Malloc Small` 占 4.2 KB 却只记 ~200 B 位图大小（20× 记账偏差，默认 15.26 MB 上限会堆积至 ~300 MB）；加 `drawingGroup` 切 Metal 会带来开窗与计数变化 +40 MB 峰值（83M）；压限 64 KB 后 300 条中英文库仅占 ~22 KB 无退化，真机开窗峰值 40.5/40.6M、20 次计数变化后稳态 43.1/44.0M、峰值 48.5/49.9M（见 engineering-notes）。切标签 = 先滚到顶、再切 filter。
 - 右键「另存为…」期间用 `isPresentingModalPanel` 屏蔽 resign-key 关闭。
 - 菜单栏找回 chip 文案必须短，加长会把更新徽标挤出 500pt 窗口；更新徽标显示时 chip 必须用紧凑态，否则 6 个 Tab 加徽标、新建与图钉按钮会溢出 500pt 顶栏。
 - 来源应用图标缓存**没有负缓存**（会把「已卸载」永久固化，重装后仍显示占位符）。

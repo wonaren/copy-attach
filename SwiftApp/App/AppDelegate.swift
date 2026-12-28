@@ -39,6 +39,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         ClipboardBackend.syncDebugLogging()
 
+        FontCacheGuard.applyCap()
+
         UpdateDownloader.cleanupLegacyArtifacts()
 
         PinWindow.cleanupStalePinFiles()

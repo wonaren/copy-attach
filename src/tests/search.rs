@@ -125,6 +125,73 @@ fn test_fts_cap_skips_huge_text() {
 }
 
 #[test]
+fn test_fts_cap_prefilter_keeps_byte_and_char_boundaries() {
+    use crate::db::FTS_MAX_INDEXED_TEXT_LEN;
+    let cap = FTS_MAX_INDEXED_TEXT_LEN as usize;
+    let conn = test_db();
+
+    let filler = cap - "NEARCAP".len();
+    let at_cap = format!("NEARCAP{}", "a".repeat(filler));
+    assert_eq!(at_cap.chars().count(), cap, "precondition: exactly at the cap");
+    let over_cap = format!("OVERASCII{}", "b".repeat(cap));
+    assert!(over_cap.chars().count() > cap, "precondition: over the cap");
+    let wide_under_cap = format!("WIDEUNDER{}", "汉".repeat(cap / 3));
+    assert!(wide_under_cap.chars().count() <= cap, "precondition: under the char cap");
+    assert!(wide_under_cap.len() > cap, "precondition: over the byte cap");
+
+    let at_id = insert_text(&conn, &at_cap, 100);
+    let over_id = insert_text(&conn, &over_cap, 200);
+    let wide_id = insert_text(&conn, &wide_under_cap, 300);
+    conn.execute(
+        "INSERT INTO clipboard_history (entry_type, source_name, source_bundle_id, entry_id, timestamp)
+         VALUES (1, 'Preview', 'com.apple.Preview', 9001, 400)",
+        [],
+    ).unwrap();
+
+    for (query, expected) in [
+        ("NEARCAP", at_id),
+        ("OVERASCII", over_id),
+        ("WIDEUNDER", wide_id),
+    ] {
+        let found = crate::db::search_history(&conn, query);
+        let entry_id: i64 = conn
+            .query_row(
+                "SELECT entry_id FROM clipboard_history WHERE id = ?1",
+                rusqlite::params![expected],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(found, vec![entry_id as u64], "query {query} must find exactly its own row");
+    }
+    assert!(crate::db::search_history(&conn, "nothing-here").is_empty());
+}
+
+#[test]
+fn test_search_meta_index_matches_large_blob_rows() {
+    let conn = test_db();
+    let blob = vec![0xABu8; 2 * 1024 * 1024];
+    conn.execute(
+        "INSERT INTO clipboard_history
+            (entry_type, png_data, label, custom_label, source_name, source_bundle_id, entry_id, timestamp)
+         VALUES (1, ?1, '', 'Release Notes', 'Safari', 'com.apple.Safari', 7001, 100)",
+        rusqlite::params![blob],
+    ).unwrap();
+    insert_text(&conn, "short note", 200);
+
+    let idx: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_search_meta'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(idx, 1, "metadata covering index must be created");
+    assert_eq!(crate::db::search_history(&conn, "Release"), vec![7001]);
+    assert_eq!(crate::db::search_history(&conn, "Safari"), vec![7001]);
+    assert!(crate::db::search_history(&conn, "short").len() == 1);
+}
+
+#[test]
 fn test_fts_cap_legacy_oversized_rows_evicted() {
     use crate::db::FTS_MAX_INDEXED_TEXT_LEN;
     let cap = FTS_MAX_INDEXED_TEXT_LEN as usize;

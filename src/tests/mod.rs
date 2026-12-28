@@ -68,6 +68,48 @@ fn make_test_image_rgba(w: u32, h: u32, fill_byte: u8) -> Vec<u8> {
     vec![fill_byte; (w * h * 4) as usize]
 }
 
+#[test]
+fn test_large_allocation_satisfies_claim_and_mark_contract() {
+    let buffer: Vec<u8> = Vec::with_capacity(4 * 1024 * 1024);
+    assert!(crate::backend::claim_pages(buffer.as_ptr(), buffer.capacity()));
+    assert!(crate::backend::mark_pages_reusable(buffer.as_ptr(), buffer.capacity()));
+    drop(buffer);
+
+    let mut fresh: Vec<u8> = Vec::with_capacity(4 * 1024 * 1024);
+    assert!(crate::backend::claim_pages(fresh.as_ptr(), fresh.capacity()));
+    fresh.resize(4 * 1024 * 1024, 0x5A);
+    assert!(fresh.iter().all(|byte| *byte == 0x5A));
+}
+
+#[test]
+fn test_large_realloc_preserves_contents_across_threshold() {
+    let mut buffer: Vec<u8> = vec![7u8; 512 * 1024];
+    buffer.resize(3 * 1024 * 1024, 9);
+    assert!(buffer[..512 * 1024].iter().all(|byte| *byte == 7));
+    assert!(buffer[512 * 1024..].iter().all(|byte| *byte == 9));
+    buffer.truncate(128 * 1024);
+    buffer.shrink_to_fit();
+    assert_eq!(buffer.len(), 128 * 1024);
+    assert!(buffer.iter().all(|byte| *byte == 7));
+}
+
+#[test]
+#[ignore = "must run alone in a fresh process before any SQLite connection"]
+fn test_sqlite_allocator_hook_installs_and_roundtrips_large_blobs() {
+    assert!(crate::alloc::ensure_sqlite_allocator_hook(), "hook must install before SQLite initializes");
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE probe (id INTEGER PRIMARY KEY, data BLOB);").unwrap();
+    let blob = vec![0x3Cu8; 2 * 1024 * 1024];
+    conn.execute("INSERT INTO probe (data) VALUES (?1)", rusqlite::params![blob]).unwrap();
+    let read: Vec<u8> = conn.query_row("SELECT data FROM probe WHERE id = 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(read, blob);
+    let resized: Vec<u8> = conn
+        .query_row("SELECT CAST(data || zeroblob(1048576) AS BLOB) FROM probe WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(resized.len(), 3 * 1024 * 1024);
+    assert!(resized[..blob.len()].iter().all(|byte| *byte == 0x3C));
+}
+
 fn test_db() -> Connection {
     let conn = Connection::open_in_memory().expect("failed to create in-memory DB");
     ensure_history_table(&conn).expect("failed to create table");

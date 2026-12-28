@@ -739,6 +739,72 @@ fn test_thumbnail_migration_fails_explicitly_on_undecodable_row() {
     assert_eq!((tw, th), (300, 8), "old thumbnail left untouched when the PNG cannot be decoded");
 }
 
+#[test]
+fn test_touch_entry_timestamp_keeps_row_identity_and_orders_on_top() {
+    let conn = test_db();
+    let old_id = insert_text(&conn, "old paste candidate", 100);
+    let newer_id = insert_text(&conn, "newer capture", 200);
+    let old_entry_id: i64 = conn
+        .query_row(
+            "SELECT entry_id FROM clipboard_history WHERE id = ?1",
+            rusqlite::params![old_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    assert_eq!(
+        crate::db::touch_entry_timestamp(&conn, old_id, 200).unwrap(),
+        None,
+        "same-second touch must leave the row for the insert path so ordering stays consistent"
+    );
+    let unchanged: i64 = conn
+        .query_row("SELECT timestamp FROM clipboard_history WHERE id = ?1", rusqlite::params![old_id], |r| r.get(0))
+        .unwrap();
+    assert_eq!(unchanged, 100);
+
+    assert_eq!(
+        crate::db::touch_entry_timestamp(&conn, old_id, 300).unwrap(),
+        Some(300)
+    );
+    let (id, timestamp, text): (i64, i64, String) = conn
+        .query_row(
+            "SELECT id, timestamp, text FROM clipboard_history WHERE id = ?1",
+            rusqlite::params![old_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(id, old_id, "row id must stay stable");
+    assert_eq!(timestamp, 300);
+    assert_eq!(text, "old paste candidate");
+    assert_eq!(crate::db::search_history(&conn, "candidate").len(), 1, "FTS still finds the touched row");
+    let moved_entry_id: i64 = conn
+        .query_row(
+            "SELECT entry_id FROM clipboard_history WHERE id = ?1",
+            rusqlite::params![old_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(moved_entry_id, old_entry_id, "entry_id must not change");
+
+    assert_eq!(
+        crate::db::touch_entry_timestamp(&conn, newer_id, 400).unwrap(),
+        Some(400)
+    );
+    assert_eq!(
+        crate::db::touch_entry_timestamp(&conn, newer_id, 400).unwrap(),
+        None,
+        "equal-to-latest timestamp falls back to insert"
+    );
+
+    conn.execute(
+        "INSERT INTO clipboard_deleted (row_id, entry_id, deleted_at) VALUES (?1, ?2, 1)",
+        rusqlite::params![old_id, old_entry_id],
+    )
+    .unwrap();
+    assert!(crate::db::touch_entry_timestamp(&conn, old_id, 600).is_err(), "deleted rows must not be touched");
+    assert!(crate::db::touch_entry_timestamp(&conn, 999_999, 600).is_err(), "missing rows must fail");
+}
+
 #[cfg(test)]
 mod db_failure_classification {
     use crate::db::{classify_db_error, DbFailure};

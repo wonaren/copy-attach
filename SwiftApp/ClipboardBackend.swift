@@ -82,6 +82,7 @@ class ClipboardBackend: ObservableObject {
     private var lastHistoryRevision: UInt64 = 0
     private var popupOpenPerfUs: UInt64 = 0
     private var popupOpenPerfPending = false
+    private var prewarmGeneration: UInt64 = 0
     private let thumbnailCache: NSCache<NSNumber, NSImage> = {
         let c = NSCache<NSNumber, NSImage>()
         c.countLimit = 120
@@ -512,6 +513,7 @@ class ClipboardBackend: ObservableObject {
                     if self.itemsGeneration == 0 {
                         prewarmAppIcons(for: snapshot.items)
                     }
+                    self.prewarmThumbnails(for: snapshot.items)
                     self.itemsGeneration &+= 1
                     Perf.instant("swift", "list.published")
                     if let span = perfReload {
@@ -645,6 +647,38 @@ class ClipboardBackend: ObservableObject {
 
     func clearThumbnailCache() {
         thumbnailCache.removeAllObjects()
+    }
+
+    @MainActor
+    func prewarmThumbnails(for items: [ClipboardItem], limit: Int = 16) {
+        var targets: [Int] = []
+        targets.reserveCapacity(limit)
+        var examinedImages = 0
+        for item in items {
+            guard targets.count < limit, examinedImages < limit else { break }
+            guard case .image(_, let dbId, _, _, _, _, _, _, _) = item, dbId != 0 else { continue }
+            examinedImages += 1
+            if thumbnailCache.object(forKey: NSNumber(value: dbId)) == nil {
+                targets.append(dbId)
+            }
+        }
+        guard !targets.isEmpty else { return }
+        prewarmGeneration &+= 1
+        let generation = prewarmGeneration
+        let box = RowThumbnailBox.current(scale: NSScreen.main?.backingScaleFactor ?? 2)
+        Task { [weak self] in
+            for dbId in targets {
+                guard !Task.isCancelled, let self, self.prewarmGeneration == generation else { return }
+                let cancel = DecodeCancellation()
+                guard let image = await Self.decodeThumbnail(dbId: dbId, box: box, cancel: cancel) else { continue }
+                let key = NSNumber(value: dbId)
+                guard self.prewarmGeneration == generation else { return }
+                if thumbnailCache.object(forKey: key) == nil {
+                    let px = image.size.width * image.size.height
+                    thumbnailCache.setObject(image, forKey: key, cost: Int(px) * 4)
+                }
+            }
+        }
     }
 
     func setCustomLabel(entryId: Int, label: String) -> Bool {
@@ -802,6 +836,7 @@ class ClipboardBackend: ObservableObject {
         itemsGeneration &+= 1
         reloadGeneration.withLock { $0 &+= 1 }
         syncQuickSlotTap()
+        prewarmThumbnails(for: snapshot.items)
     }
 
     struct TextSaveError: Error {
@@ -1012,7 +1047,7 @@ class ClipboardBackend: ObservableObject {
         case overwrite
     }
 
-    func exportBackup(to url: URL) throws -> Int {
+    nonisolated func exportBackup(to url: URL) throws -> Int {
         let count = url.path.withCString { path in
             clipboard_export_backup(path)
         }

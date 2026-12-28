@@ -261,27 +261,50 @@ fn prepare_paste_impl(
             return 0;
         }
     };
-    let png_for_db = image_blobs.as_ref().map(|b| b.png.as_slice());
-    let thumb_for_db = image_blobs.as_ref().and_then(|b| {
-        image_thumb_dims.map(|(tw, th)| (b.thumb.as_slice(), tw, th))
-    });
+    let existing_db_id = item.db_id();
 
     let Ok(mut hist) = b.history.lock() else {
         crate::error_log!("CopyAttach: history mutex poisoned in select_and_paste persist");
         return 0;
     };
-    let (row_id, removed) = match crate::db::persist_entry_to_db(
-        &mut db_guard,
-        &item,
-        full_text.as_ref().map(|g| g.0.as_str()),
-        png_for_db,
-        thumb_for_db,
-        b.cleanup_threshold.load(Ordering::Relaxed),
-    ) {
-        Ok(result) => result,
-        Err(()) => {
-            crate::error_log!("CopyAttach: select_and_paste DB insert failed — paste aborted");
-            return 0;
+    let touched = if existing_db_id != 0 {
+        match crate::db::touch_entry_timestamp(&db_guard, existing_db_id, item.timestamp()) {
+            Ok(stamp) => stamp,
+            Err(()) => {
+                crate::error_log!("CopyAttach: select_and_paste timestamp touch failed for row {existing_db_id} — paste aborted");
+                return 0;
+            }
+        }
+    } else {
+        None
+    };
+    let (row_id, removed) = if let Some(stamp) = touched {
+        match &mut item {
+            ClipboardEntry::Text { timestamp, .. } | ClipboardEntry::Image { timestamp, .. } => {
+                *timestamp = stamp;
+            }
+        }
+        let mut removed = std::collections::HashSet::with_capacity(1);
+        removed.insert(existing_db_id);
+        (existing_db_id, removed)
+    } else {
+        let png_for_db = image_blobs.as_ref().map(|b| b.png.as_slice());
+        let thumb_for_db = image_blobs.as_ref().and_then(|b| {
+            image_thumb_dims.map(|(tw, th)| (b.thumb.as_slice(), tw, th))
+        });
+        match crate::db::persist_entry_to_db(
+            &mut db_guard,
+            &item,
+            full_text.as_ref().map(|g| g.0.as_str()),
+            png_for_db,
+            thumb_for_db,
+            b.cleanup_threshold.load(Ordering::Relaxed),
+        ) {
+            Ok(result) => result,
+            Err(()) => {
+                crate::error_log!("CopyAttach: select_and_paste DB insert failed — paste aborted");
+                return 0;
+            }
         }
     };
 

@@ -513,11 +513,43 @@ pub(crate) fn stream_resize_preview_into(
         }};
     }
 
+    struct XTap {
+        idx: [usize; 4],
+        wt: [f32; 4],
+        wsum: f32,
+        fallback: usize,
+    }
+    let scale_x = width as f32 / dst_w as f32;
+    let mut x_taps = Vec::with_capacity(dst_w as usize);
+    for x in 0..dst_w as usize {
+        let center = (x as f32 + 0.5) * scale_x - 0.5;
+        let base = center.floor() as i64;
+        let mut idx = [0usize; 4];
+        let mut wt_arr = [0f32; 4];
+        let mut wsum = 0f32;
+        for i in 0..4 {
+            let src_x = base - 1 + i as i64;
+            let wt = catmull_rom(center - src_x as f32);
+            if wt == 0.0 {
+                continue;
+            }
+            idx[i] = src_x.clamp(0, width as i64 - 1) as usize;
+            wt_arr[i] = wt;
+            wsum += wt;
+        }
+        let fallback = center.round() as i64;
+        x_taps.push(XTap {
+            idx,
+            wt: wt_arr,
+            wsum,
+            fallback: fallback.clamp(0, width as i64 - 1) as usize,
+        });
+    }
+
     let mut ring = crate::backend::MarkBlobReusableOnDrop(
         crate::backend::alloc_claimed_zeroed(row_bytes * RESIZE_RING_ROWS)?,
     );
     let mut ring_valid = [-1i64; RESIZE_RING_ROWS];
-    let scale_x = width as f32 / dst_w as f32;
     let scale_y = height as f32 / dst_h as f32;
     let mut decoded: u32 = 0;
 
@@ -529,41 +561,70 @@ pub(crate) fn stream_resize_preview_into(
             read_next_row!();
             let slot = (decoded as usize) % RESIZE_RING_ROWS;
             let ring_row = &mut ring.0[slot * row_bytes..(slot + 1) * row_bytes];
-            for x in 0..dst_w as usize {
-                let cx = (x as f32 + 0.5) * scale_x - 0.5;
-                sample_catmull_row(&row.0, width, cx, &mut ring_row[x * 4..]);
+            for (x, tap) in x_taps.iter().enumerate() {
+                let out = &mut ring_row[x * 4..];
+                if tap.wsum > 0.0 {
+                    let mut acc = [0f32; 4];
+                    for i in 0..4 {
+                        let wt = tap.wt[i];
+                        if wt == 0.0 {
+                            continue;
+                        }
+                        let p = &row.0[tap.idx[i] * 4..tap.idx[i] * 4 + 4];
+                        acc[0] += wt * p[0] as f32;
+                        acc[1] += wt * p[1] as f32;
+                        acc[2] += wt * p[2] as f32;
+                        acc[3] += wt * p[3] as f32;
+                    }
+                    out[0] = (acc[0] / tap.wsum).round().clamp(0.0, 255.0) as u8;
+                    out[1] = (acc[1] / tap.wsum).round().clamp(0.0, 255.0) as u8;
+                    out[2] = (acc[2] / tap.wsum).round().clamp(0.0, 255.0) as u8;
+                    out[3] = (acc[3] / tap.wsum).round().clamp(0.0, 255.0) as u8;
+                } else {
+                    out.copy_from_slice(&row.0[tap.fallback * 4..tap.fallback * 4 + 4]);
+                }
             }
             ring_valid[slot] = decoded as i64;
             decoded += 1;
         }
+        let mut y_idx = [0i64; 4];
+        let mut y_wt = [0f32; 4];
+        let mut y_wsum = 0f32;
+        for i in 0..4 {
+            let src_y = base - 1 + i as i64;
+            let wt = catmull_rom(center - src_y as f32);
+            if wt == 0.0 {
+                continue;
+            }
+            y_idx[i] = src_y.clamp(0, height as i64 - 1);
+            y_wt[i] = wt;
+            y_wsum += wt;
+        }
         let out_row = &mut dst[y * stride..y * stride + row_bytes];
         for x in 0..dst_w as usize {
-            let mut acc = [0f32; 4];
-            let mut wsum = 0f32;
-            for i in 0..4 {
-                let src_y = base - 1 + i as i64;
-                let wt = catmull_rom(center - src_y as f32);
-                if wt == 0.0 {
-                    continue;
-                }
-                let cy = src_y.clamp(0, height as i64 - 1);
-                let slot = (cy as usize) % RESIZE_RING_ROWS;
-                if ring_valid[slot] != cy {
-                    return None;
-                }
-                wsum += wt;
-                let p = &ring.0[slot * row_bytes + x * 4..];
-                acc[0] += wt * p[0] as f32;
-                acc[1] += wt * p[1] as f32;
-                acc[2] += wt * p[2] as f32;
-                acc[3] += wt * p[3] as f32;
-            }
             let o = &mut out_row[x * 4..];
-            if wsum > 0.0 {
-                let r = (acc[0] / wsum).round().clamp(0.0, 255.0) as u8;
-                let g = (acc[1] / wsum).round().clamp(0.0, 255.0) as u8;
-                let b = (acc[2] / wsum).round().clamp(0.0, 255.0) as u8;
-                let a = (acc[3] / wsum).round().clamp(0.0, 255.0) as u8;
+            if y_wsum > 0.0 {
+                let mut acc = [0f32; 4];
+                for i in 0..4 {
+                    let wt = y_wt[i];
+                    if wt == 0.0 {
+                        continue;
+                    }
+                    let cy = y_idx[i];
+                    let slot = (cy as usize) % RESIZE_RING_ROWS;
+                    if ring_valid[slot] != cy {
+                        return None;
+                    }
+                    let p = &ring.0[slot * row_bytes + x * 4..];
+                    acc[0] += wt * p[0] as f32;
+                    acc[1] += wt * p[1] as f32;
+                    acc[2] += wt * p[2] as f32;
+                    acc[3] += wt * p[3] as f32;
+                }
+                let r = (acc[0] / y_wsum).round().clamp(0.0, 255.0) as u8;
+                let g = (acc[1] / y_wsum).round().clamp(0.0, 255.0) as u8;
+                let b = (acc[2] / y_wsum).round().clamp(0.0, 255.0) as u8;
+                let a = (acc[3] / y_wsum).round().clamp(0.0, 255.0) as u8;
                 write_bgra_premultiplied(o, r, g, b, a);
             } else {
                 let cy = (center.round() as i64).clamp(0, height as i64 - 1) as usize;

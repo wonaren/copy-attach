@@ -156,6 +156,7 @@ sys.exit(0 if (tf and tf.get("label") == "zzz" and len(rows) == 0) else 1)
     fi
 
     if scenario_enabled preview; then
+        sleep 0.2
         press space
         sleep 0.8
         if [ -n "$(preview_open)" ]; then

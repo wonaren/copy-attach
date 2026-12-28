@@ -248,11 +248,14 @@ struct HistoryPopupContent: View {
         var sectionTimestamp: UInt64?
         var sectionIsFirst = false
         var sectionRows: [PopupRow] = []
-        var prevDay: UInt64?
+        var sectionDay: DateInterval?
+        var hasSection = false
         var textCount = 0
+        let calendar = Calendar.current
         for (index, item) in sorted.enumerated() {
-            let needsSeparator = filterMode != .slots
-                && (prevDay.map { !DayGroup.isSameDay($0, item.timestamp) } ?? true)
+            let date = Date(timeIntervalSince1970: TimeInterval(item.timestamp))
+            let sameDay = sectionDay?.contains(date) ?? false
+            let needsSeparator = filterMode != .slots && !sameDay
             if needsSeparator || sectionTimestamp == nil {
                 if let timestamp = sectionTimestamp {
                     sections.append(PopupSection(id: DayGroup.separatorID(for: timestamp),
@@ -262,11 +265,12 @@ struct HistoryPopupContent: View {
                                                  rows: sectionRows))
                 }
                 sectionTimestamp = item.timestamp
-                sectionIsFirst = prevDay == nil
+                sectionIsFirst = !hasSection
+                hasSection = true
                 sectionRows = []
+                sectionDay = calendar.dateInterval(of: .day, for: date)
             }
             sectionRows.append(PopupRow(index: index, item: item))
-            prevDay = item.timestamp
             if item.isText { textCount += 1 }
         }
         if let timestamp = sectionTimestamp {
@@ -895,10 +899,9 @@ struct HistoryPopupContent: View {
     }
 
     nonisolated private static func filterMatches(_ items: [ClipboardItem], ids: Set<Int>, query: String) -> [ClipboardItem] {
-        items.filter {
-            ids.contains($0.id) ||
-            DayGroup.label(for: $0.timestamp)
-                .localizedCaseInsensitiveContains(query)
+        var matcher = DayLabelMatcher()
+        return items.filter { item in
+            ids.contains(item.id) || matcher.matches(timestamp: item.timestamp, query: query)
         }
     }
 
@@ -1480,7 +1483,6 @@ struct HistoryPopupContent: View {
                 .foregroundColor(theme.popupSecondaryText)
                 .contentTransition(ReduceMotion.isOn ? .identity : .numericText())
                 .animation(ReduceMotion.animation(.easeOut(duration: 0.18)), value: memo.items.count)
-                .drawingGroup()
             Text(" 项")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundColor(theme.popupSecondaryText)

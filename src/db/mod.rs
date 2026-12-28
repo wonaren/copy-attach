@@ -22,6 +22,6 @@ pub(crate) use crud::{insert_entry_to_db, load_history_from_db, persist_entry_to
 pub(crate) use crud::{
     delete_matching_entry, delete_payload_rows, history_row_payload_bytes, newest_deleted_row,
     pending_undo_evictions, purge_expired_deleted_rows, soft_delete_row, storage_breakdown,
-    undo_depth,
+    touch_entry_timestamp, undo_depth,
 };
 pub(crate) use search::{load_text_by_db_id, search_history};

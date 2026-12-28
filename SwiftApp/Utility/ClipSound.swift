@@ -134,6 +134,7 @@ enum ClipSound {
 
     private static let soundsDirectory = URL(fileURLWithPath: "/System/Library/Sounds", isDirectory: true)
     private static let soundExtensions = ["aiff", "aif", "caf", "wav"]
+    private static let playbackQueue = DispatchQueue(label: "cc.wonaren.copyattach.clip-sound", qos: .userInteractive)
     private static let watcherStarted = OSAllocatedUnfairLock(initialState: false)
     @MainActor
     private static func isCopyShortcut(keyCode: UInt16) -> Bool {
@@ -234,8 +235,10 @@ enum ClipSound {
     }
 
     static func play(named name: String) {
-        ClipSoundEngine.shared.play(name)
-        debugLog("[sound] played \(name)")
+        playbackQueue.async {
+            ClipSoundEngine.shared.play(name)
+            debugLog("[sound] played \(name)")
+        }
     }
 
     @MainActor

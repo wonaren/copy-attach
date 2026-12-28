@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use crate::backend::try_backend;
-use crate::db::backup::{export_backup, inspect_backup, restore_backup_merge, restore_backup_overwrite};
+use crate::db::backup::{export_backup_begin, export_backup_finish, inspect_backup, restore_backup_merge, restore_backup_overwrite};
 use crate::db::entry_id_watermark;
 
 #[no_mangle]
@@ -22,15 +22,22 @@ pub extern "C" fn clipboard_export_backup(target_path: *const c_char) -> c_int {
         None => return -1,
     };
 
-    let conn = match b.db.lock() {
-        Ok(c) => c,
+    let start = match b.db.lock() {
+        Ok(conn) => export_backup_begin(&conn, path),
         Err(e) => {
             crate::error_log!("CopyAttach: DB mutex poisoned during backup export: {e}");
             return -2;
         }
     };
+    let start = match start {
+        Ok(start) => start,
+        Err(e) => {
+            crate::error_log!("CopyAttach: failed to start backup export to {}: {e}", path.display());
+            return -2;
+        }
+    };
 
-    match export_backup(&conn, path) {
+    match export_backup_finish(&start) {
         Ok(count) => {
             crate::debug_log!("CopyAttach: exported backup to {} ({} items)", path.display(), count);
             count as c_int

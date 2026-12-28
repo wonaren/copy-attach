@@ -406,6 +406,7 @@ extension InlineSettingsView {
                     subtitle: "保存为独立文件",
                     action: handleExportBackup
                 )
+                .disabled(backupInProgress)
 
                 StorageActionTile(
                     icon: "arrow.down.doc",
@@ -414,6 +415,7 @@ extension InlineSettingsView {
                     subtitle: "合并或替换记录",
                     action: handleImportBackup
                 )
+                .disabled(backupInProgress)
             }
         }
     }
@@ -445,18 +447,24 @@ extension InlineSettingsView {
             savePanel.allowedContentTypes = [backupContentType, .database, .data]
         }
 
-        savePanel.begin { response in
+        savePanel.begin { [backend] response in
             guard response == .OK, let targetURL = savePanel.url else { return }
-            do {
-                let count = try backend.exportBackup(to: targetURL)
-                showBackupStatus("已成功备份 \(count) 条记录")
-            } catch {
-                let alert = NSAlert()
-                alert.messageText = "导出失败"
-                alert.informativeText = error.localizedDescription
-                alert.alertStyle = .critical
-                alert.addButton(withTitle: "好")
-                alert.runModal()
+            backupInProgress = true
+            Task { @MainActor in
+                defer { backupInProgress = false }
+                do {
+                    let count = try await Task.detached(priority: .userInitiated) {
+                        try backend.exportBackup(to: targetURL)
+                    }.value
+                    showBackupStatus("已成功备份 \(count) 条记录")
+                } catch {
+                    let alert = NSAlert()
+                    alert.messageText = "导出失败"
+                    alert.informativeText = error.localizedDescription
+                    alert.alertStyle = .critical
+                    alert.addButton(withTitle: "好")
+                    alert.runModal()
+                }
             }
         }
     }

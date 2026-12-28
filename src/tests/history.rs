@@ -134,6 +134,25 @@ fn test_publish_persisted_entry_removes_stale_rows_and_orders_same_second_by_row
 }
 
 #[test]
+fn test_publish_persisted_entry_with_own_row_id_moves_item_to_top() {
+    let mut older = make_text("older", 100);
+    if let ClipboardEntry::Text { db_id, .. } = &mut older { *db_id = 5; }
+    let mut pasted = make_text("pasted", 201);
+    if let ClipboardEntry::Text { db_id, .. } = &mut pasted { *db_id = 12; }
+    let expected_id = pasted.entry_id();
+    let mut hist = vec![older, pasted.clone()];
+    let mut removed = HashSet::new();
+    removed.insert(12);
+    publish_persisted_entry(&mut hist, pasted, 12, &removed);
+    let rows: Vec<(String, i64, u64)> = hist
+        .iter()
+        .map(|e| (e.label().to_string(), e.db_id(), e.timestamp()))
+        .collect();
+    assert_eq!(rows, vec![("pasted".to_string(), 12, 201), ("older".to_string(), 5, 100)]);
+    assert_eq!(hist[0].entry_id(), expected_id, "entry_id stays stable through a same-row move");
+}
+
+#[test]
 fn test_remove_deleted_entry_keeps_concurrent_recapture() {
     let mut hist = Vec::new();
     let mut deleted = make_text("delete-me", 100);

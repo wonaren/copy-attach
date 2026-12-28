@@ -163,6 +163,7 @@ struct ShimmerPlaceholderCard: View {
 
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
+    @State private var iconPulses = false
 
     var body: some View {
         ZStack {
@@ -177,7 +178,11 @@ struct ShimmerPlaceholderCard: View {
                 Image(systemName: iconName)
                     .font(.system(size: 15))
                     .foregroundColor(theme.popupSecondaryText)
-                    .reduceMotionSymbol(.pulse())
+                    .opacity(iconPulses ? 0.45 : 1.0)
+                    .animation(ReduceMotion.isOn ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: iconPulses)
+                    .onAppear {
+                        if !ReduceMotion.isOn { iconPulses = true }
+                    }
 
                 Text(title)
                     .font(.system(size: 11, weight: .medium))
